@@ -1,8 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Linking } from 'react-native';
 import { COMPOSIO_URL, deviceTimezone, type Api, type Brief, type Status, type Toolkit } from '../api';
 import { BriefProgress, useBriefProgress } from '../BriefProgress';
 import { ToolList } from '../ToolList';
+import { ModelDownload } from '../ModelDownload';
+import { hasLocalModel } from '../llm';
 import { Body, Button, ErrorNote, Field, message, Screen, Title } from '../ui';
 
 export function ComposioScreen({ api, onDone }: { api: Api; onDone(): void }) {
@@ -25,7 +27,7 @@ export function ComposioScreen({ api, onDone }: { api: Api; onDone(): void }) {
   return (
     <Screen>
       <Title step="Step 1 of 3">Authorize Composio</Title>
-      <Body muted>OS runs on this phone. Your keys, goals and briefs stay here, and it talks only to Composio and OpenRouter.</Body>
+      <Body muted>OS runs on this phone. Your key, goals and briefs stay here, the AI runs here too, and it talks only to Composio, to read your tools.</Body>
       <Body>Composio handles sign-in to Gmail, Calendar and your other tools, so OS never sees those passwords. OS only reads from them.</Body>
       <Button label="Open Composio" variant="secondary" onPress={() => void Linking.openURL(COMPOSIO_URL)} />
       <Body muted>Sign in, go to Settings, then Project Settings, then API Keys. Copy your key and paste it here.</Body>
@@ -53,7 +55,8 @@ export function ToolsScreen({ api, onDone }: { api: Api; onDone(): void }) {
 }
 
 export function FirstBriefScreen({ api, status, onDone }: { api: Api; status: Status; onDone(brief: Brief): void }) {
-  const [openRouterKey, setOpenRouterKey] = useState('');
+  const [modelReady, setModelReady] = useState(hasLocalModel);
+  const onModelChanged = useCallback(() => setModelReady(hasLocalModel()), []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const hour = useMemo(() => new Date().getHours(), []);
@@ -64,7 +67,6 @@ export function FirstBriefScreen({ api, status, onDone }: { api: Api; status: St
     setBusy(true);
     setError(null);
     try {
-      if (openRouterKey.trim()) await api.saveOpenRouterKey(openRouterKey.trim());
       await api.saveTimezone(deviceTimezone());
       progress.reset();
       setWatching(true);
@@ -83,17 +85,9 @@ export function FirstBriefScreen({ api, status, onDone }: { api: Api; status: St
       <BriefProgress visible={watching} title="writing your first brief" steps={progress.steps} error={null} onClose={() => setWatching(false)} />
       <Title step="Step 3 of 3">Your first brief</Title>
       <Body muted>After this, set your goal for the week in the Goals tab. It takes under five minutes, and every brief ranks against it.</Body>
-      {status.openrouter ? null : (
-        <Field
-          label="OpenRouter API key"
-          value={openRouterKey}
-          onChangeText={setOpenRouterKey}
-          secureTextEntry
-          hint="An AI model ranks your items against your goals and writes the brief, and your tool data is sent through OpenRouter to do that. The models are free; the key is needed."
-        />
-      )}
+      {modelReady ? null : <ModelDownload onChanged={onModelChanged} />}
       <ErrorNote message={error} />
-      <Button label={busy ? 'Reading your tools and writing…' : hour < 16 ? 'Write my morning brief' : 'Write my brief'} busy={busy} disabled={!status.openrouter && !openRouterKey.trim()} onPress={() => void generate()} />
+      <Button label={busy ? 'Reading your tools and writing…' : hour < 16 ? 'Write my morning brief' : 'Write my brief'} busy={busy} disabled={!modelReady} onPress={() => void generate()} />
     </Screen>
   );
 }

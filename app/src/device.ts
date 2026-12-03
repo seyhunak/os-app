@@ -1,9 +1,10 @@
+import { Directory, Paths } from 'expo-file-system';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 import { openDatabaseSync } from 'expo-sqlite';
 import { createComposioGateway } from './core/composio';
-import { verifyOpenRouterKey } from './core/compose';
+import { localModel } from './llm';
 import { Store, type Schedule, type Secrets, type Sql } from './core/db';
 import { isOldKey, migrateOldCopy } from './core/migrate';
 import { createOs, type Os } from './core/os';
@@ -92,8 +93,7 @@ async function migrate(store: Store): Promise<void> {
   try {
     const keys = (await AsyncStorage.getAllKeys()).filter(isOldKey);
     const entries = (await AsyncStorage.multiGet(keys)) as Array<[string, string | null]>;
-    const openRouterKey = await SecureStore.getItemAsync(OLD_AI_KEY).catch(() => null);
-    migrateOldCopy(store, { entries, openRouterKey });
+    migrateOldCopy(store, { entries });
     if (keys.length) await AsyncStorage.multiRemove(keys);
     await SecureStore.deleteItemAsync(OLD_AI_KEY).catch(() => undefined);
     // The old server address and token. Nothing uses them now.
@@ -110,10 +110,12 @@ export function openOs(): Promise<Os> {
   os ??= (async () => {
     const store = new Store(openSql(), keychain);
     await migrate(store);
+    // Whisper is gone: its speech models only take up space.
+    try { const old = new Directory(Paths.document, 'whisper'); if (old.exists) old.delete(); } catch { /* left for next start */ }
     const instance = createOs({
       store,
       createGateway: (apiKey) => createComposioGateway(apiKey),
-      verifyOpenRouterKey,
+      localModel,
       onSchedulesChanged: (schedules) => void setReminders(schedules),
       onWoopChanged: (list) => void setWoopReminders(list),
     });

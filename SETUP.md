@@ -6,7 +6,8 @@ You need:
 
 - Node 22.13 or newer, to build the app
 - Xcode and an Apple ID for iPhone, or Android Studio for Android
-- A [Composio API key](https://composio.dev). An [OpenRouter API key](https://openrouter.ai/keys) and the `os-chat` preset. The models are free, but without the key no brief is written
+- A [Composio API key](https://composio.dev)
+- About 3 GB free on the phone for the model
 
 ## 1. Get the code
 
@@ -35,7 +36,7 @@ This builds a development version and starts the Expo dev server it needs.
 ### iPhone
 
 1. Connect your iPhone, unlock it and trust your Mac. Turn on **Settings → Privacy & Security → Developer Mode** if it's offered.
-2. Generate the iOS project. Run it again after updating, since the app now uses SQLite and notifications:
+2. Generate the iOS project. Run it again after updating, since the app now uses SQLite, notifications and native modules for the model and the voice:
 
 ```bash
 cd app && npx expo prebuild --platform ios
@@ -64,31 +65,8 @@ cd app && npx expo run:android --variant release
 
 1. **Composio.** Paste your Composio API key. It's checked with Composio, then kept in the phone's Keychain or Keystore.
 2. **Tools.** Choose what your brief reads, and connect each tool through Composio. Tools are grouped by category, A to Z, and only the ones you tick are read.
-3. **First brief.** Create the [preset](#openrouter-preset) and add your OpenRouter key, then write your first brief. A brief can't be written without the key. Then set this week's goal in the Goals tab, with WOOP.
+3. **First brief.** Download Gemma 3 4B, the model that writes your briefs on the phone (2.5 GB). Keep the app open while it downloads, ideally on Wi-Fi. **Write my brief** turns on once it's there. Then set this week's goal in the Goals tab, with WOOP.
 4. **Schedule.** Add a schedule and allow notifications. At each time, the phone reminds you, and the brief is written when you open it. See [Schedules](README.md#schedules).
-
-## OpenRouter preset
-
-Every AI call goes to an OpenRouter preset named `os-chat`, so it has to exist in the account your key belongs to.
-
-1. Open [openrouter.ai/settings/presets](https://openrouter.ai/settings/presets) and create a preset with the slug `os-chat`.
-2. Models, in this order: `google/gemma-4-31b-it:free` first, then `nvidia/nemotron-3-ultra-550b-a55b:free` and `nvidia/nemotron-3.5-super-vl:free` as backups. OS sends this list with every request, so the preset's own list only matters for other apps that use it.
-3. Provider settings:
-
-   ```json
-   {
-     "sort": { "by": "price", "partition": "model" },
-     "allow_fallbacks": true,
-     "require_parameters": true,
-     "data_collection": "deny",
-     "max_price": { "prompt": 0.20, "completion": 0.60 }
-   }
-   ```
-
-   In the form, that's **Include Provider Preferences** ticked, **sort** set to price, **How to route between models** left on **Fallback** (OpenRouter saves this as `partition: null`), **data_collection** set to deny, **max_price** 0.20 and 0.60, and **Require parameters** set to Yes. Don't choose **Sort** for routing: it would mix the models instead of trying the main one first.
-4. Save it. The models are free, so no credit is needed, but $10 of credit raises the free limit from 50 to 1,000 requests a day.
-
-Leave the system prompt empty: OS sends its own.
 
 ## Turning off the old Mac server
 
@@ -134,12 +112,16 @@ Then build onto your phone again, as in step 2. Your data stays on the phone acr
 |---|---|
 | "Composio didn't accept that key" | Copy the key again from Composio's Settings → Project Settings → API Keys |
 | A tool shows as failed in the brief | Reconnect it in Settings → Tools, or at [composio.dev](https://composio.dev). OS waits an hour before trying a failed tool again, unless you tap Refetch |
-| "No brief was written" | The progress sheet says why: no OpenRouter key, a rejected key, or no free model could answer, such as today's free requests used up |
-| "Written by … through a provider that may keep prompts" | No provider that doesn't keep prompts could answer, and the line says why |
-| "OpenRouter has no preset named os-chat" | Create it as in [OpenRouter preset](#openrouter-preset), in the same account as the key |
+| "Download Gemma 3 4B in Settings, under Model, to write a brief" | The model isn't on the phone yet. Download it in Settings → Model |
+| The model download fails, or says it was incomplete | Try again on Wi-Fi, and keep the app open until it finishes |
+| "Gemma 3 4B needs 2.8 GB free" | Free up space on the phone, then download again |
+| "The model couldn't be loaded" | Remove Gemma 3 4B in Settings → Model and download it again |
+| "The phone ran out of memory for the model" | Close other apps and try again. The model needs a phone with 6 GB of RAM or more |
+| A brief takes a long time | That's normal: a brief takes a minute or two on the phone |
+| The listen button says to download Phonon | Download it in Settings → Voice. Reading aloud needs iOS 18 or newer |
 | No reminder at a scheduled time | Allow notifications for OS in the phone's Settings. The brief is still written the next time you open the app |
 | A scheduled brief didn't appear | Schedules write the brief when you open the reminder or the app, not in the background |
 | `xcodebuild` fails with a signing error | Choose your team in Xcode, as in the iPhone steps |
 | The app won't install on your iPhone | Unlock the phone and try again. The first try sometimes fails |
 | `pod install` fails with `Unicode Normalization not appropriate for ASCII-8BIT` | Your shell has no UTF-8 locale. Run the build again with `LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8` in front of it |
-| The app crashes at start after updating Run `npx expo prebuild --platform ios` again, then rebuild, since new native modules were added |
+| The app crashes at start after updating | Run `npx expo prebuild --platform ios` again, then rebuild, since new native modules were added |

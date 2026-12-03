@@ -1,18 +1,16 @@
 import { useEffect, useState } from 'react';
-import { Linking, Pressable, Text, View } from 'react-native';
-import { composioState, modelState, routerHealth, type RouterHealth, type RouterStatus } from '../settingsSummary';
+import { Linking, Text, View } from 'react-native';
+import { composioState, modelState } from '../settingsSummary';
 import { COMPOSIO_URL, type Api, type Status } from '../api';
 import { ToolList } from '../ToolList';
-import { FREE_ROUTER, PRESET_MODEL, PRESET_MODELS } from '../core/models';
 import { DEFAULT_ENERGY_PEAK, ENERGY_PEAK_LABEL, ENERGY_PEAK_PROFILE, ENERGY_PEAKS, type EnergyPeak } from '../core/compose';
+import { megabytes } from '../core/models';
 import { Button, Card, Chip, ErrorNote, Field, message, Screen, Section, Title, useColors, F } from '../ui';
 import { DEFAULT_VOICE_SETTINGS, type VoiceSettings } from '../core/os';
-import {
-  megabytes, PHONON_MODEL, PHONON_VOICES, TTS_MODELS, ttsModelName, VOICE_LANGUAGES, voiceLanguageName, WHISPER_MODEL_IDS, WHISPER_MODELS,
-  type WhisperModel,
-} from '../core/voice';
-import { deleteModel, deletePhonon, downloadModel, downloadPhonon, hasModel, hasPhonon, phononAvailable } from '../speech';
-import { voiceAvailable } from '../VoiceControls';
+import { PHONON_MODEL, PHONON_VOICES, phononVoiceName } from '../core/voice';
+import { deletePhonon, downloadPhonon, hasPhonon, phononAvailable } from '../speech';
+import { deleteLocalModel } from '../llm';
+import { ModelDownload } from '../ModelDownload';
 
 const DOTS = '••••••••••••';
 
@@ -68,7 +66,7 @@ function DataSection({ api, onErased }: { api: Api; onErased(): void }) {
   const erase = async () => {
     try {
       await api.eraseEverything();
-      await Promise.all([...WHISPER_MODEL_IDS.map((m) => deleteModel(m).catch(() => undefined)), deletePhonon().catch(() => undefined)]);
+      await Promise.all([deleteLocalModel().catch(() => undefined), deletePhonon().catch(() => undefined)]);
       setConfirm(false);
       onErased();
     } catch (e) {
@@ -78,12 +76,12 @@ function DataSection({ api, onErased }: { api: Api; onErased(): void }) {
   return (
     <View style={{ gap: 10 }}>
       <Text style={{ color: c.text, fontFamily: F.sans, fontSize: 15, lineHeight: 22 }}>
-        OS runs on this phone. Your keys are in its Keychain, and your goals, updates and briefs are in its own storage. It sends requests only to Composio, to read your tools, and to OpenRouter, to write the brief and, if you ask, read it aloud. Your voice is turned into text on this phone, and speech models download from Hugging Face.
+        OS runs on this phone. Your Composio key is in its Keychain, and your goals, updates and briefs are in its own storage. It sends requests only to Composio, to read your tools. Briefs are written and read aloud on this phone, by models downloaded once from Ollama and GitHub.
       </Text>
       <ErrorNote message={error} />
       {confirm ? (
         <>
-          <Text accessibilityLiveRegion="polite" style={{ color: c.text, fontFamily: F.sans, fontSize: 15, lineHeight: 21 }}>Erase your keys, goals, updates, briefs, schedules and speech models from this phone? This can't be undone. Your Composio connections stay in your Composio account.</Text>
+          <Text accessibilityLiveRegion="polite" style={{ color: c.text, fontFamily: F.sans, fontSize: 15, lineHeight: 21 }}>Erase your key, goals, updates, briefs, schedules and downloaded models from this phone? This can't be undone. Your Composio connections stay in your Composio account.</Text>
           <View style={{ flexDirection: 'row', gap: 10 }}>
             <View style={{ flex: 1 }}><Button label="Erase" variant="danger" onPress={() => void erase()} /></View>
             <View style={{ flex: 1 }}><Button label="Cancel" variant="secondary" onPress={() => setConfirm(false)} /></View>
@@ -94,78 +92,9 @@ function DataSection({ api, onErased }: { api: Api; onErased(): void }) {
   );
 }
 
-/** A label on the left and its value on the right, in the router and status cards. */
-function InfoRow({ label, value, first, mono }: { label: string; value: string; first?: boolean; mono?: boolean }) {
-  const c = useColors();
-  return (
-    <View accessible accessibilityLabel={`${label}: ${value}`} style={{ flexDirection: 'row', gap: 12, paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: first ? 0 : 1, borderColor: c.line }}>
-      <Text style={{ width: 64, color: c.muted, fontFamily: F.sans, fontSize: 13, lineHeight: 18 }}>{label}</Text>
-      <Text style={{ flex: 1, color: c.text, fontFamily: mono ? F.mono : F.sans, fontSize: 13, lineHeight: 18 }}>{value}</Text>
-    </View>
-  );
-}
-
-/** Ok is a filled green dot, a warning a red ring, down a filled red dot, unknown a grey one. */
-function HealthDot({ level }: { level: RouterHealth['level'] }) {
-  const c = useColors();
-  const color = level === 'ok' ? c.ok : level === 'unknown' ? c.muted : c.danger;
-  return <View style={{ width: 10, height: 10, borderRadius: 5, borderWidth: 2, borderColor: color, backgroundColor: level === 'warn' ? 'transparent' : color }} />;
-}
-
-const short = (id: string) => id.split('/').pop()!;
-
-/**
- * Your OpenRouter key, the router every AI call goes through, and how it's doing: where the next
- * request goes, which model answered last, and the credit left.
- */
-function ModelSection({ api, status, onChanged }: { api: Api; status: Status; onChanged(): void }) {
-  const c = useColors();
-  const [router, setRouter] = useState<RouterStatus | null>(null);
-  const [checking, setChecking] = useState(false);
-  const check = () => {
-    setChecking(true);
-    api.aiStatus().then(setRouter, () => setRouter(null)).finally(() => setChecking(false));
-  };
-  useEffect(check, [api, status.openrouter, status.hasBriefs]);
-  const health = router && status.openrouter ? routerHealth(router) : null;
-  return (
-    <View style={{ gap: 10 }}>
-      <KeyRow
-        name="OpenRouter key"
-        label="OpenRouter API key"
-        state={status.openrouter}
-        hint={status.openrouterHint}
-        getKeyUrl="https://openrouter.ai/keys"
-        getKeyLabel="Get an OpenRouter key"
-        onSave={(k) => api.saveOpenRouterKey(k).then(onChanged)}
-        onRemove={() => api.removeCredential('openrouter').then(onChanged)}
-      />
-      <View style={{ borderWidth: 1, borderColor: c.line, borderRadius: 10, backgroundColor: c.card }}>
-        <InfoRow first label="Router" value={PRESET_MODEL} mono />
-        <InfoRow label="Models" value={PRESET_MODELS.map(short).join(' → ')} mono />
-        <InfoRow label="Rules" value="free models only · no prompt logging" />
-        <InfoRow label="Last resort" value={`same models, then ${FREE_ROUTER} · may keep prompts`} />
-      </View>
-      {status.openrouter ? (
-        <View style={{ borderWidth: 1, borderColor: c.line, borderRadius: 10, backgroundColor: c.card }}>
-          <View accessible accessibilityRole="summary" accessibilityLabel={`Status: ${health?.label ?? 'checking'}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 10 }}>
-            <HealthDot level={health?.level ?? 'unknown'} />
-            <Text style={{ flex: 1, color: c.text, fontFamily: F.sansMedium, fontSize: 15 }}>{health?.label ?? (checking ? 'Checking…' : "Couldn't check")}</Text>
-            <Pressable accessibilityRole="button" accessibilityLabel="Check the router again" disabled={checking} onPress={check} hitSlop={12}>
-              <Text style={{ color: checking ? c.muted : c.accent, fontFamily: F.sans, fontSize: 13 }}>{checking ? 'checking' : 'check'}</Text>
-            </Pressable>
-          </View>
-          {health ? (
-            <>
-              <InfoRow label="Next" value={health.next} />
-              <InfoRow label="Last" value={health.last} />
-              <InfoRow label="Credit" value={health.credit} mono />
-            </>
-          ) : null}
-        </View>
-      ) : null}
-    </View>
-  );
+/** The model that writes briefs, on this phone. */
+function ModelSection({ onChanged }: { onChanged(): void }) {
+  return <ModelDownload onChanged={onChanged} />;
 }
 
 /** When energy peaks, so the day plan puts deep work in the sharpest hours. Saved as soon as it's picked. */
@@ -193,15 +122,11 @@ function EnergySection({ api, saved, onChanged }: { api: Api; saved: EnergyPeak;
   );
 }
 
-/**
- * The language you speak, the Whisper model that hears it on this phone, and who reads briefs
- * aloud. Each choice is saved as soon as it's picked.
- */
+/** Which Phonon voice reads briefs aloud, and Phonon's download. Saved as soon as it's picked. */
 function VoiceSection({ api, saved, onChanged }: { api: Api; saved: VoiceSettings; onChanged(): void }) {
   const c = useColors();
   const [voice, setVoice] = useState(saved);
   const [error, setError] = useState<string | null>(null);
-  const [progress, setProgress] = useState<Partial<Record<WhisperModel, number>>>({});
   const [, setTick] = useState(0);
   useEffect(() => setVoice(saved), [saved]);
   const save = (change: Partial<VoiceSettings>) => {
@@ -210,22 +135,7 @@ function VoiceSection({ api, saved, onChanged }: { api: Api; saved: VoiceSetting
     setError(null);
     api.saveVoice(change).then(onChanged, (e) => { setVoice(before); setError(message(e)); });
   };
-  const download = async (model: WhisperModel) => {
-    setError(null);
-    setProgress((p) => ({ ...p, [model]: 0 }));
-    try {
-      await downloadModel(model, (f) => setProgress((p) => ({ ...p, [model]: f })));
-    } catch (e) {
-      setError(message(e));
-    } finally {
-      setProgress((p) => { const next = { ...p }; delete next[model]; return next; });
-    }
-  };
-  const remove = async (model: WhisperModel) => {
-    await deleteModel(model).catch((e) => setError(message(e)));
-    setTick((t) => t + 1);
-  };
-  // Phonon: a fraction while downloading, 'installing' while it's checked and compiled.
+  // A fraction while downloading, 'installing' while it's checked and compiled.
   const [phonon, setPhonon] = useState<number | 'installing' | null>(null);
   const getPhonon = async () => {
     setError(null);
@@ -236,92 +146,41 @@ function VoiceSection({ api, saved, onChanged }: { api: Api; saved: VoiceSetting
       setError(message(e));
     } finally {
       setPhonon(null);
+      onChanged();
     }
   };
   const removePhonon = async () => {
     await deletePhonon().catch((e) => setError(message(e)));
     setTick((t) => t + 1);
+    onChanged();
   };
-  const phononReady = hasPhonon();
-  const model = voice.whisperModel;
-  const ready = hasModel(model);
-  const downloading = progress[model];
+  const ready = hasPhonon();
   const label = { fontFamily: F.sansMedium, fontSize: 14, color: c.text } as const;
   const help = { color: c.muted, fontFamily: F.sans, fontSize: 13, lineHeight: 19 } as const;
   return (
     <View style={{ gap: 14 }}>
       <Text style={{ color: c.ink2, fontFamily: F.text, fontSize: 15, lineHeight: 22 }}>
-        Dictate updates and plans with the mic button. Whisper turns your words into text on this phone, so your voice never leaves it.
+        Gradium's Phonon reads your briefs aloud on this phone, faster than it speaks, and sends nothing. English only.
       </Text>
-
       <View style={{ gap: 8 }}>
-        <Text style={label}>Language you speak</Text>
+        <Text style={label}>Phonon voice</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {VOICE_LANGUAGES.map(([code, name]) => <Chip key={code} label={name} selected={voice.language === code} onPress={() => save({ language: code })} />)}
-        </View>
-        <Text style={help}>{voice.language === 'auto' ? 'Whisper works out the language from what you say. Picking yours makes it quicker and more accurate.' : `Whisper listens for ${voiceLanguageName(voice.language)}, and the phone's voice reads in it too.`}</Text>
-      </View>
-
-      <View style={{ gap: 8 }}>
-        <Text style={label}>Speech model</Text>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {WHISPER_MODEL_IDS.map((m) => (
-            <Chip key={m} label={`${WHISPER_MODELS[m].label} · ${megabytes(WHISPER_MODELS[m].bytes)}`} selected={model === m} onPress={() => save({ whisperModel: m })} />
+          {PHONON_VOICES.map(([id, name, accent]) => (
+            <Chip key={id} label={`${name} · ${accent}`} selected={voice.phononVoice === id} onPress={() => save({ phononVoice: id })} />
           ))}
         </View>
-        <Text style={help}>{WHISPER_MODELS[model].note}</Text>
-        {!voiceAvailable ? <Text style={help}>Dictation works in the iPhone and Android app.</Text>
-          : downloading !== undefined ? (
-            <Text accessibilityLiveRegion="polite" style={{ color: c.text, fontFamily: F.mono, fontSize: 13 }}>{`downloading ${Math.round(downloading * 100)}%`}</Text>
+        {!phononAvailable ? <Text style={help}>Phonon works in the iPhone app, on iOS 18 or later.</Text>
+          : phonon === 'installing' ? (
+            <Text accessibilityLiveRegion="polite" style={{ color: c.text, fontFamily: F.mono, fontSize: 13 }}>checking and preparing the voice</Text>
+          ) : phonon !== null ? (
+            <Text accessibilityLiveRegion="polite" style={{ color: c.text, fontFamily: F.mono, fontSize: 13 }}>{`downloading ${Math.round(phonon * 100)}%`}</Text>
           ) : ready ? (
-            <Button label={`Remove ${WHISPER_MODELS[model].label} model`} variant="secondary" onPress={() => void remove(model)} />
+            <Button label="Remove Phonon" variant="secondary" onPress={() => void removePhonon()} />
           ) : (
-            <Button label={`Download ${WHISPER_MODELS[model].label} model, ${megabytes(WHISPER_MODELS[model].bytes)}`} onPress={() => void download(model)} />
+            <Button label={`Download Phonon, ${megabytes(PHONON_MODEL.bytes)}`} onPress={() => void getPhonon()} />
           )}
-        {ready ? <Text style={help}>On this phone and ready. Works offline.</Text> : <Text style={help}>A one-time download from Hugging Face. Wi-Fi is best.</Text>}
+        {phononAvailable ? <Text style={help}>{ready ? 'On this phone and ready. Works offline.' : 'A one-time download from Gradium on GitHub. Wi-Fi is best.'}</Text> : null}
       </View>
-
-      <View style={{ gap: 8 }}>
-        <Text style={label}>Reading briefs aloud</Text>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          <Chip label="Phonon" selected={voice.speechVoice === 'phonon'} onPress={() => save({ speechVoice: 'phonon' })} />
-          <Chip label="Free AI voice" selected={voice.speechVoice === 'openrouter'} onPress={() => save({ speechVoice: 'openrouter' })} />
-          <Chip label="This phone's voice" selected={voice.speechVoice === 'device'} onPress={() => save({ speechVoice: 'device' })} />
-        </View>
-        <Text style={help}>
-          {voice.speechVoice === 'phonon'
-            ? "Gradium's Phonon reads on this phone, faster than it speaks, and sends nothing. English only: for other languages this phone's voice reads."
-            : voice.speechVoice === 'openrouter'
-              ? `${TTS_MODELS.map(ttsModelName).join(', then ')}, free through OpenRouter. The brief's text goes to Fish Audio, only where it isn't kept. If neither answers, this phone reads it.`
-              : 'Works offline and sends nothing. Sounds more robotic.'}
-        </Text>
-      </View>
-
-      {voice.speechVoice === 'phonon' ? (
-        <View style={{ gap: 8 }}>
-          <Text style={label}>Phonon voice</Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {PHONON_VOICES.map(([id, name, accent]) => (
-              <Chip key={id} label={`${name} · ${accent}`} selected={voice.phononVoice === id} onPress={() => save({ phononVoice: id })} />
-            ))}
-          </View>
-          {!phononAvailable ? <Text style={help}>Phonon works in the iPhone app, on iOS 18 or later.</Text>
-            : phonon === 'installing' ? (
-              <Text accessibilityLiveRegion="polite" style={{ color: c.text, fontFamily: F.mono, fontSize: 13 }}>checking and preparing the voice</Text>
-            ) : phonon !== null ? (
-              <Text accessibilityLiveRegion="polite" style={{ color: c.text, fontFamily: F.mono, fontSize: 13 }}>{`downloading ${Math.round(phonon * 100)}%`}</Text>
-            ) : phononReady ? (
-              <Button label="Remove Phonon" variant="secondary" onPress={() => void removePhonon()} />
-            ) : (
-              <Button label={`Download Phonon, ${megabytes(PHONON_MODEL.bytes)}`} onPress={() => void getPhonon()} />
-            )}
-          {phononAvailable ? (
-            <Text style={help}>
-              {phononReady ? 'On this phone and ready. Works offline.' : 'A one-time download from Gradium on GitHub. Wi-Fi is best.'}
-            </Text>
-          ) : null}
-        </View>
-      ) : null}
       <ErrorNote message={error} />
     </View>
   );
@@ -338,7 +197,7 @@ export function SettingsScreen({ api, status, onChanged }: { api: Api; status: S
       <Section title="Energy" collapsed summary={ENERGY_PEAK_LABEL[status.energyPeak ?? DEFAULT_ENERGY_PEAK]}>
         <EnergySection api={api} saved={status.energyPeak ?? DEFAULT_ENERGY_PEAK} onChanged={onChanged} />
       </Section>
-      <Section title="Voice" collapsed summary={`${voiceLanguageName((status.voice ?? DEFAULT_VOICE_SETTINGS).language)} · ${WHISPER_MODELS[(status.voice ?? DEFAULT_VOICE_SETTINGS).whisperModel].label}`}>
+      <Section title="Voice" collapsed summary={!hasPhonon() ? 'Phonon to download' : (status.voice ?? DEFAULT_VOICE_SETTINGS).phononVoice === 'default' ? 'Phonon' : `Phonon · ${phononVoiceName((status.voice ?? DEFAULT_VOICE_SETTINGS).phononVoice)}`}>
         <VoiceSection api={api} saved={status.voice ?? DEFAULT_VOICE_SETTINGS} onChanged={onChanged} />
       </Section>
       <Section title="Tools" collapsed={tools > 0} summary={tools ? `${tools} ${tools === 1 ? 'tool' : 'tools'} selected` : 'None selected'}>
@@ -348,7 +207,7 @@ export function SettingsScreen({ api, status, onChanged }: { api: Api; status: S
         <KeyRow name="Composio" label="Composio API key" state={status.composio} hint={status.composioHint} getKeyUrl={COMPOSIO_URL} onSave={(k) => api.saveComposioKey(k).then(onChanged)} onRemove={() => api.removeCredential('composio').then(onChanged)} />
       </Section>
       <Section title="Model" collapsed={model.configured} summary={model.summary}>
-        <ModelSection api={api} status={status} onChanged={onChanged} />
+        <ModelSection onChanged={onChanged} />
       </Section>
       <Section title="Your data">
         <DataSection api={api} onErased={onChanged} />

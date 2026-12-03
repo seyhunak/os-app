@@ -7,7 +7,6 @@ const server = 'https://mac.tailnet.ts.net:8443';
 const key = (name: string) => `os.offline.${server}:${name}`;
 const brief = (id: number, createdAt: string) => ({ id, kind: 'morning', trigger: 'manual', generator: 'ai', markdown: `# Brief ${id}`, sources: [], createdAt });
 const oldCopy = (over: Record<string, unknown> = {}) => ({
-  openRouterKey: 'sk-or-old-key-1234',
   entries: Object.entries({
     savedAt: '2026-11-18T10:00:00.000Z',
     briefs: { briefs: [brief(3, '2026-11-18T08:00:00.000Z'), brief(2, '2026-11-17T08:00:00.000Z'), brief(1, '2026-11-16T08:00:00.000Z')] },
@@ -25,7 +24,7 @@ const oldCopy = (over: Record<string, unknown> = {}) => ({
 });
 
 describe('importing the copy saved from the Mac server', () => {
-  it('brings over briefs, updates, goals, tools, schedules and the OpenRouter key', () => {
+  it('brings over briefs, updates, goals, tools and schedules', () => {
     const store = memoryStore();
     const result = migrateOldCopy(store, oldCopy());
     assert.deepEqual(result, { imported: true, briefs: 3, updates: 2 });
@@ -38,7 +37,6 @@ describe('importing the copy saved from the Mac server', () => {
     // The model is the os-chat preset's choice now, so the old one isn't kept.
     assert.equal(store.getSetting('ai_model_openrouter'), null);
     assert.equal(store.listSchedules().length, 1);
-    assert.equal(store.getSecret('openrouter'), 'sk-or-old-key-1234');
   });
 
   it('prefers goals edited offline over the saved ones', () => {
@@ -63,7 +61,7 @@ describe('importing the copy saved from the Mac server', () => {
 
   it('does nothing on a fresh install', () => {
     const store = memoryStore();
-    assert.equal(migrateOldCopy(store, { entries: [], openRouterKey: null }).imported, false);
+    assert.equal(migrateOldCopy(store, { entries: [] }).imported, false);
     assert.equal(store.latestBrief(), null);
   });
 
@@ -75,7 +73,7 @@ describe('importing the copy saved from the Mac server', () => {
       [`os.offline.${other}:savedAt`, JSON.stringify('2026-01-01T00:00:00.000Z')],
       [`os.offline.${other}:goals`, JSON.stringify({ goals: 'Old machine' })],
     ];
-    migrateOldCopy(store, { entries, openRouterKey: null });
+    migrateOldCopy(store, { entries });
     assert.equal(store.getSetting('goals'), 'Ship the beta');
   });
 });

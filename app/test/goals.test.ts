@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it, mock } from 'node:test';
-import { askSmall, compactNote, createOpenRouterComposer, type ProgressStep } from '../src/core/compose';
+import { compactNote, createComposer, type ProgressStep } from '../src/core/compose';
 import type { ComposioGateway } from '../src/core/composio';
 import { createOs } from '../src/core/os';
 import { parseBrief } from '../src/parseBrief';
-import { memoryStore } from './helpers';
+import { memoryStore, stubModel } from './helpers';
 
 const NOW = new Date('2026-11-06T06:00:00Z');
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -43,44 +43,10 @@ describe('goals from before WOOP', () => {
   });
 });
 
-describe('askSmall', () => {
-  it('asks the preset for a small answer, and once more if OpenRouter was busy', async () => {
-    const bodies: Array<Record<string, unknown>> = [];
-    mock.method(globalThis, 'fetch', async (_url: unknown, init?: RequestInit) => {
-      const body = JSON.parse(String(init?.body));
-      bodies.push(body);
-      return bodies.length === 1 ? json({ error: { code: 503, message: 'busy' } }, 503) : json({ choices: [{ message: { content: 'ok' } }] });
-    });
-    const out = await askSmall({ apiKey: 'k' }, { system: 's', user: 'u', maxTokens: 300, empty: 'nothing' }, (t) => t || null, { sleep: async () => undefined });
-    assert.equal(out, 'ok');
-    assert.deepEqual(bodies.map((b) => b.model), ['@preset/os-chat', '@preset/os-chat']);
-    // Room for a free model that thinks first.
-    assert.equal(bodies[0]!.max_tokens, 2000);
-  });
-
-  it('asks the free models from providers that may keep prompts when none that keeps nothing can', async () => {
-    const bodies: Array<Record<string, unknown>> = [];
-    mock.method(globalThis, 'fetch', async (_url: unknown, init?: RequestInit) => {
-      const body = JSON.parse(String(init?.body));
-      bodies.push(body);
-      return body.provider ? json({ choices: [{ message: { content: 'free ok' } }] }) : json({ error: { code: 404, message: 'No endpoints found matching your data policy' } }, 404);
-    });
-    const out = await askSmall({ apiKey: 'k' }, { system: 's', user: 'u', maxTokens: 250, empty: 'nothing' }, (t) => t || null);
-    assert.equal(out, 'free ok');
-    assert.deepEqual(bodies.map((b) => [b.model, b.max_tokens, b.provider]), [['@preset/os-chat', 2000, undefined], ['@preset/os-chat', 2000, { data_collection: 'allow', allow_fallbacks: true }]]);
-  });
-
-  it('gives up with the empty message when the answer has nothing usable', async () => {
-    mock.method(globalThis, 'fetch', async () => json({ choices: [{ message: { content: '' } }] }));
-    await assert.rejects(askSmall({ apiKey: 'k' }, { system: 's', user: 'u', maxTokens: 300, empty: 'nothing' }, (t) => t || null), /nothing/);
-  });
-});
-
 describe('brief progress', () => {
   it('reports each step in plain words, ending with the brief ready', async () => {
     const store = memoryStore();
-    const os = createOs({ store, createGateway: () => ({}) as ComposioGateway, now: () => NOW, createComposer: () => async (_input, progress) => { progress?.({ key: 'model', text: 'Asking m', state: 'done' }); return '# Good morning'; } });
-    store.setSecret('openrouter', 'sk-or-test-key');
+    const os = createOs({ store, createGateway: () => ({}) as ComposioGateway, now: () => NOW, localModel: () => stubModel(), createComposer: () => async (_input, progress) => { progress?.({ key: 'model', text: 'Asking m', state: 'done' }); return '# Good morning'; } });
     await os.saveWoop(WOOP);
     await os.selectToolkits(['hackernews', 'gmail']);
     const steps: ProgressStep[] = [];
@@ -92,31 +58,14 @@ describe('brief progress', () => {
     assert.deepEqual(steps.at(-1), { key: 'finish', text: 'Brief ready', state: 'done' });
   });
 
-  it('says the preset is asked, waits when OpenRouter is busy, and names the model that wrote it', async () => {
-    let calls = 0;
-    mock.method(globalThis, 'fetch', async () => (++calls === 1
-      ? json({ error: { code: 429, message: 'busy' } }, 429)
-      : json({ model: 'qwen/qwen3-30b-a3b-instruct-2507', choices: [{ message: { content: '# Good morning' } }] })));
-    const steps: ProgressStep[] = [];
-    await createOpenRouterComposer('k', { sleep: async () => undefined })({ kind: 'morning', date: 'd', timezone: 'UTC', goals: '', previousNote: null, updates: [], sources: [], facts: {} }, (s) => steps.push(s));
-    const texts = steps.map((s) => `${s.state}: ${s.text}`);
-    assert.deepEqual(texts, [
-      'running: Asking the os-chat preset to weigh everything against your goals',
-      'running: OpenRouter was busy. Waiting a few seconds, then trying again',
-      'done: Waited for OpenRouter, trying again',
-      'done: Qwen3-30b-a3b-instruct-2507 ranked your day and wrote the brief',
-    ]);
-  });
+
 });
 
 describe('focus', () => {
   it('asks for real work in Focus, never inbox chores', async () => {
-    let system = '';
-    mock.method(globalThis, 'fetch', async (_url: unknown, init?: RequestInit) => {
-      system = JSON.parse(String(init?.body)).messages[0].content;
-      return json({ choices: [{ message: { content: 'ok' } }] });
-    });
-    await createOpenRouterComposer('k')({ kind: 'morning', date: 'd', timezone: 'UTC', goals: '', previousNote: null, updates: [], sources: [], facts: {} });
+    const model = stubModel();
+    await createComposer({ model })({ kind: 'morning', date: 'd', timezone: 'UTC', goals: '', previousNote: null, updates: [], sources: [], facts: {} });
+    const system = model.prompts[0]!;
     assert.ok(system.includes('Never triage'));
     assert.ok(system.includes('Never put an [UNALIGNED] item in Focus'));
   });
@@ -142,12 +91,9 @@ describe('note for next brief', () => {
   });
 
   it('asks for a terse note that carries progress', async () => {
-    let system = '';
-    mock.method(globalThis, 'fetch', async (_url: unknown, init?: RequestInit) => {
-      system = JSON.parse(String(init?.body)).messages[0].content;
-      return json({ choices: [{ message: { content: 'ok' } }] });
-    });
-    await createOpenRouterComposer('k')({ kind: 'night', date: 'd', timezone: 'UTC', goals: '', previousNote: null, updates: [], sources: [], facts: {} });
+    const model = stubModel();
+    await createComposer({ model })({ kind: 'night', date: 'd', timezone: 'UTC', goals: '', previousNote: null, updates: [], sources: [], facts: {} });
+    const system = model.prompts[0]!;
     assert.ok(system.includes('Under 50 words, terse fragments'));
     assert.ok(system.includes('use its progress as goal evidence'));
   });

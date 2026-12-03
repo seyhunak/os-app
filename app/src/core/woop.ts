@@ -414,7 +414,7 @@ export interface ObstacleContext {
   fromHistory: ObstacleSuggestion[];
 }
 
-export function suggestObstacles(config: Pick<AiConfig, 'apiKey' | 'onRoute'>, ctx: ObstacleContext): Promise<ObstacleSuggestion[]> {
+export function suggestObstacles(config: AiConfig, ctx: ObstacleContext): Promise<ObstacleSuggestion[]> {
   const user = [
     `Wish this week: ${ctx.wish}`,
     `Energy peak: ${ctx.peak}`,
@@ -422,7 +422,7 @@ export function suggestObstacles(config: Pick<AiConfig, 'apiKey' | 'onRoute'>, c
     `Recent updates:\n${ctx.updates.slice(0, 8).map((u) => `- ${u.slice(0, 200)}`).join('\n') || 'None.'}`,
     `Ranked from history: ${ctx.fromHistory.map((s) => s.tag).join(', ')}`,
   ].join('\n\n');
-  return askSmall(config, { system: OBSTACLE_SYSTEM, user: `<data>\n${asData(user)}\n</data>`, maxTokens: 250, empty: "the model didn't name an obstacle", timeoutMs: 30_000 }, (text) => {
+  return askSmall(config, { system: OBSTACLE_SYSTEM, user: `<data>\n${asData(user)}\n</data>`, maxTokens: 250, empty: "the model didn't name an obstacle" }, (text) => {
     const parsed = parseObstacles(text, ctx.peak);
     return parsed.length ? parsed : null;
   });
@@ -437,7 +437,7 @@ export interface PlanContext {
   history: WeekSummary[];
 }
 
-export function suggestPlans(config: Pick<AiConfig, 'apiKey' | 'onRoute'>, ctx: PlanContext): Promise<PlanSuggestion[]> {
+export function suggestPlans(config: AiConfig, ctx: PlanContext): Promise<PlanSuggestion[]> {
   const past = ctx.history.filter((s) => s.obstacleHits > 0).slice(0, 10)
     .map((s) => `- "${s.woop.plan}" for ${s.woop.obstacleTag}: used ${s.planUsed} of ${s.obstacleHits} times (${Math.round((s.planRate ?? 0) * 100)}%)`).join('\n');
   const user = [
@@ -446,7 +446,7 @@ export function suggestPlans(config: Pick<AiConfig, 'apiKey' | 'onRoute'>, ctx: 
     `Draft action: ${ctx.draft.trim() || 'none yet'}`,
     `Past plans and how often they were used when the obstacle showed up:\n${past || 'None yet.'}`,
   ].join('\n\n');
-  return askSmall(config, { system: PLAN_SYSTEM, user: `<data>\n${asData(user)}\n</data>`, maxTokens: 250, empty: "the model didn't write a plan", timeoutMs: 30_000 }, (text) => {
+  return askSmall(config, { system: PLAN_SYSTEM, user: `<data>\n${asData(user)}\n</data>`, maxTokens: 250, empty: "the model didn't write a plan" }, (text) => {
     const parsed = parsePlans(text);
     return parsed.length ? parsed : null;
   });

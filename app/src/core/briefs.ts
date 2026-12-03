@@ -1,3 +1,4 @@
+import { LOCAL_MODEL } from './models';
 import { toolkitBySlug } from './collectors';
 import { weekStartOf, woopForBrief } from './woop';
 import { RateLimitError, type ComposioGateway, type ConnectedAccount } from './composio';
@@ -5,8 +6,8 @@ import { compactNote, DEFAULT_ENERGY_PEAK, isEnergyPeak, describeComposeError, e
 import { neverPulls, type Brief, type Kind, type SourceReport, type Store } from './db';
 import { redact, redactDeep } from './redact';
 
-/** Why no brief can be written yet. Every brief is ranked, and ranking needs OpenRouter. */
-export const NO_KEY_MESSAGE = 'Add your OpenRouter key in Settings, under Model, to write a brief. Every brief is ranked by an AI model.';
+/** Why no brief can be written yet. Every brief is ranked by the model on this phone. */
+export const NO_MODEL_MESSAGE = `Download ${LOCAL_MODEL.name} in Settings, under Model, to write a brief. Every brief is ranked by it, on this phone.`;
 
 export interface BriefDeps {
   store: Store;
@@ -148,8 +149,8 @@ export class BriefService {
       return cannotRank(error);
     }
     if (!composer) {
-      progress({ key: 'rank', text: 'No OpenRouter key, so the brief could not be ranked', state: 'warn' });
-      throw new Error(NO_KEY_MESSAGE);
+      progress({ key: 'rank', text: `${LOCAL_MODEL.name} isn't downloaded yet, so the brief could not be ranked`, state: 'warn' });
+      throw new Error(NO_MODEL_MESSAGE);
     }
     progress({ key: 'weigh', text: `Handing ${plural(read, 'item')} and your goals to the AI, with secrets already stripped out`, state: 'done' });
     let body: string;
