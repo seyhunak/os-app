@@ -9,7 +9,7 @@ import {
 import type { Kind, Store } from '../src/core/db';
 import { createOs, OsError, type ScheduleInput } from '../src/core/os';
 import { redact } from '../src/core/redact';
-import { MAIN_MODEL, PRESET_MODEL, PRESET_MODELS, PRESET_PROVIDER } from '../src/core/models';
+import { BACKUP_MODELS, LOGGING_FALLBACK, MAIN_MODEL, PRESET_MODEL, PRESET_MODELS, PRESET_PROVIDER } from '../src/core/models';
 import { memoryStore } from './helpers';
 
 const NOW = new Date('2026-11-06T06:00:00Z');
@@ -46,16 +46,20 @@ function fakeGateway(overrides: Partial<ComposioGateway> = {}) {
 
 const newStore = memoryStore;
 
-function setup(options: { gateway?: ComposioGateway; composer?: Composer; clock?: () => Date; store?: Store } = {}) {
+/** Stands in for the AI: a short ranked brief with the sources table in place. */
+const rankedBrief: Composer = async (input) => `# ${input.kind === 'morning' ? 'Good morning' : 'Hello'}\n### Signals\n- Reply to Pat.\n### Sources\n${SOURCES_MARKER}`;
+
+function setup(options: { gateway?: ComposioGateway; composer?: Composer; noKey?: boolean; clock?: () => Date; store?: Store } = {}) {
   const store = options.store ?? newStore();
   const { gateway, execute } = options.gateway ? { gateway: options.gateway, execute: null } : fakeGateway();
-  // The server read the OpenRouter key from its environment; the phone keeps it with the other secrets.
-  if (options.composer) store.setSecret('openrouter', 'sk-or-test-key');
+  // Every brief is ranked, so there's an OpenRouter key and an AI unless a test says otherwise.
+  const composer = options.noKey ? null : (options.composer ?? rankedBrief);
+  if (composer) store.setSecret('openrouter', 'sk-or-test-key');
   const os = createOs({
     store,
     createGateway: () => gateway,
     now: options.clock ?? (() => NOW),
-    ...(options.composer ? { createComposer: () => options.composer! } : {}),
+    ...(composer ? { createComposer: () => composer } : {}),
   });
   return { store, os, execute: execute! };
 }
@@ -115,13 +119,13 @@ describe('the os-chat preset', () => {
     const store = newStore();
     // Settings from before the preset are ignored.
     store.setSetting('ai_provider', 'ollama');
-    store.setSetting('ai_model_openrouter', 'nvidia/nemotron-3-ultra-550b-a55b:free');
+    store.setSetting('ai_model_openrouter', 'acme/old');
     store.setSecret('openrouter', 'sk-or-test-key');
     const os = createOs({
       store, createGateway: () => fakeGateway().gateway, now: () => NOW,
       createComposer: (config) => { seen.push(config); return async () => '# Good morning'; },
     });
-    like(await os.status(), { provider: 'openrouter', preset: 'os-chat', model: 'qwen/qwen3-30b-a3b-instruct-2507' });
+    like(await os.status(), { provider: 'openrouter', preset: 'os-chat', model: 'google/gemma-4-31b-it:free' });
     await os.generateBrief('morning');
     like(seen.at(-1)!, { provider: 'openrouter', apiKey: 'sk-or-test-key' });
     assert.deepEqual(Object.keys(seen.at(-1)!).sort(), ['apiKey', 'onRoute', 'provider']);
@@ -146,22 +150,25 @@ describe('the os-chat preset', () => {
     assert.equal((await os.aiStatus()).lastRoute, null);
   });
 
-  it('reports each route: main model, backup, free router, and both failing', async () => {
+  /** The last resort is the only request that sets its own provider rules: logging allowed. */
+  const lastResort = (init?: RequestInit) => JSON.parse(String(init?.body)).provider?.data_collection === 'allow';
+
+  it('reports each route: main model, backup, last resort, and both failing', async () => {
     const routes: AiRoute[] = [];
     const onRoute = (r: AiRoute) => routes.push(r);
-    stubFetch(async () => brief('# Good morning\n\nBody', MAIN_MODEL));
+    stubFetch(async () => brief('# Good morning\n\nBody', 'google/gemma-4-31b-it-20260402:free'));
     await createOpenRouterComposer('k', { onRoute })(input);
     mock.restoreAll();
-    stubFetch(async () => brief('# Good morning\n\nBody', 'google/gemma-3-12b-it'));
+    stubFetch(async () => brief('# Good morning\n\nBody', BACKUP_MODELS[0]));
     await createOpenRouterComposer('k', { onRoute })(input);
     mock.restoreAll();
-    stubFetch(async (_url, init) => (JSON.parse(String(init?.body)).model === '@preset/os-chat' ? json({ error: { code: 402, message: 'credits' } }, 402) : brief('# Good morning\n\nBody', 'acme/x:free')));
+    stubFetch(async (_url, init) => (lastResort(init) ? brief('# Good morning\n\nBody', 'acme/x:free') : json({ error: { code: 404, message: 'No endpoints found matching your data policy' } }, 404)));
     await createOpenRouterComposer('k', { onRoute })(input);
     mock.restoreAll();
-    stubFetch(async () => json({ error: { code: 402, message: 'credits' } }, 402));
+    stubFetch(async () => json({ error: { code: 404, message: 'No endpoints found matching your data policy' } }, 404));
     await createOpenRouterComposer('k', { onRoute })(input).catch(() => undefined);
-    assert.deepEqual(routes.map((r) => [r.via, r.model]), [['preset', MAIN_MODEL], ['backup', 'google/gemma-3-12b-it'], ['free', 'acme/x:free'], ['failed', null]]);
-    assert.match(routes[3]!.reason!, /out of credit.*no free model could write it either/);
+    assert.deepEqual(routes.map((r) => [r.via, r.model]), [['preset', 'google/gemma-4-31b-it-20260402:free'], ['backup', BACKUP_MODELS[0]], ['free', 'acme/x:free'], ['failed', null]]);
+    assert.match(routes[3]!.reason!, /meets its rules.*couldn't write it either, even from providers that may keep prompts: no provider of the free models was available/);
   });
 
   it('reads the credit left as credits bought minus credits used', async () => {
@@ -172,13 +179,14 @@ describe('the os-chat preset', () => {
     assert.equal(await fetchCredits('k'), 0);
   });
 
-  it('mirrors the preset set up in OpenRouter', () => {
+  it('uses free models only, and keeps the preset set up in OpenRouter', () => {
     assert.equal(PRESET_MODEL, '@preset/os-chat');
-    assert.deepEqual([...PRESET_MODELS], ['qwen/qwen3-30b-a3b-instruct-2507', 'mistralai/mistral-small-24b-instruct-2501', 'google/gemma-3-12b-it']);
+    assert.ok(PRESET_MODELS.every((m) => m.endsWith(':free')));
+    assert.deepEqual([...LOGGING_FALLBACK.models], [...PRESET_MODELS, 'openrouter/free']);
     assert.deepEqual(PRESET_PROVIDER, { sort: { by: 'price', partition: 'model' }, allow_fallbacks: true, require_parameters: true, data_collection: 'deny', max_price: { prompt: 0.2, completion: 0.6 } });
   });
 
-  it('checks the key, then sends the brief to the preset, with no model, provider or reasoning of its own', async () => {
+  it('checks the key, then sends the brief to the preset with the free models, under its own provider rules', async () => {
     const calls: string[] = [];
     const bodies: Record<string, unknown>[] = [];
     stubFetch(async (url, init) => {
@@ -191,15 +199,16 @@ describe('the os-chat preset', () => {
     const text = await createComposer({ provider: 'openrouter', apiKey: 'k' })(input, (s) => steps.push(s));
     assert.deepEqual(calls, ['/key', '/chat/completions']);
     assert.equal(text, '# Good morning\n\nBody');
-    assert.deepEqual(Object.keys(bodies[0]!).sort(), ['max_tokens', 'messages', 'model']);
-    like(bodies[0]!, { model: '@preset/os-chat', max_tokens: 5000 });
+    // No provider of its own, so the preset's no-logging and price rules apply.
+    assert.deepEqual(Object.keys(bodies[0]!).sort(), ['max_tokens', 'messages', 'model', 'models', 'reasoning']);
+    like(bodies[0]!, { model: '@preset/os-chat', models: [...PRESET_MODELS], max_tokens: 16000, reasoning: { exclude: true } });
     assert.deepEqual(steps.filter((s) => s.state === 'done').map((s) => s.key), ['check:key', 'model:brief']);
   });
 
   it('names the backup that wrote the brief when the main model could not', async () => {
-    stubFetch(async () => brief('# Good evening\n\nBody', 'mistralai/mistral-small-24b-instruct-2501'));
+    stubFetch(async () => brief('# Good evening\n\nBody', BACKUP_MODELS[0]));
     const text = await createOpenRouterComposer('k')(input);
-    assert.equal(text, "# Good evening\n\n> Written by mistralai/mistral-small-24b-instruct-2501, a backup in the os-chat preset, because qwen3-30b-a3b-instruct-2507 couldn't write it.\n\nBody");
+    assert.equal(text, `# Good evening\n\n> Written by ${BACKUP_MODELS[0]}, a backup in the os-chat preset, because gemma-4-31b-it:free couldn't write it.\n\nBody`);
   });
 
   it('tries once more when OpenRouter was only busy, and never retries a rejected key', async () => {
@@ -212,9 +221,9 @@ describe('the os-chat preset', () => {
     calls = 0;
     stubFetch(async () => { calls++; return json({ error: { code: 429, message: 'busy' } }, 429); });
     const busy = await createOpenRouterComposer('k', { sleep: async () => undefined })(input).catch((e) => e);
-    // Twice to the preset, then twice to the free router.
+    // Twice under the preset's rules, then twice as the last resort.
     assert.equal(calls, 4);
-    assert.match(describeComposeError(busy), /rate limiting.*no free model could write it either/);
+    assert.match(describeComposeError(busy), /rate limiting.*couldn't write it either/);
     mock.restoreAll();
     calls = 0;
     stubFetch(async () => { calls++; return json({ error: { code: 401, message: 'no' } }, 401); });
@@ -222,23 +231,22 @@ describe('the os-chat preset', () => {
     assert.equal(calls, 1);
   });
 
-  it("falls back to OpenRouter's free router, privacy-safe, when the key is out of credit, and says so", async () => {
+  it('tries the free models from providers that may keep prompts when none that keeps nothing can, and says so', async () => {
     const bodies: Array<Record<string, unknown>> = [];
     stubFetch(async (_url, init) => {
-      const body = JSON.parse(String(init?.body));
-      bodies.push(body);
-      return body.model === '@preset/os-chat'
-        ? json({ error: { code: 402, message: 'This request requires more credits, or fewer max_tokens.' } }, 402)
-        : brief('<think>plan</think># Good morning\n\nBody', 'meta-llama/llama-3.3-70b-instruct:free');
+      bodies.push(JSON.parse(String(init?.body)));
+      return lastResort(init)
+        ? brief('<think>plan</think># Good morning\n\nBody', 'google/gemma-4-31b-it:free')
+        : json({ error: { code: 404, message: 'No endpoints found matching your data policy' } }, 404);
     });
     const steps: ProgressStep[] = [];
     const text = await createOpenRouterComposer('k')(input, (s) => steps.push(s));
-    assert.deepEqual(bodies.map((b) => b.model), ['@preset/os-chat', 'openrouter/free']);
-    like(bodies[1]!, { max_tokens: 16000, reasoning: { exclude: true }, provider: { data_collection: 'deny' } });
-    assert.equal(text, "# Good morning\n\n> Written by meta-llama/llama-3.3-70b-instruct:free, a free model from OpenRouter's free router, because the os-chat preset needs credit on your OpenRouter key.\n\nBody");
+    assert.equal(bodies.length, 2);
+    like(bodies[1]!, { model: '@preset/os-chat', models: [...PRESET_MODELS, 'openrouter/free'], max_tokens: 16000, reasoning: { exclude: true }, provider: { data_collection: 'allow', allow_fallbacks: true } });
+    assert.equal(text, '# Good morning\n\n> Written by google/gemma-4-31b-it:free through a provider that may keep prompts, because the os-chat preset has no provider that meets its privacy and price rules.\n\nBody');
     const texts = steps.map((s) => `${s.state}: ${s.text}`);
-    assert.ok(texts.includes('warn: The os-chat preset needs credit on your OpenRouter key, so trying a free model'), texts.join('\n'));
-    assert.ok(texts.includes('done: Llama-3.3-70b-instruct:free, a free model, ranked your day and wrote the brief'), texts.join('\n'));
+    assert.ok(texts.includes('warn: The os-chat preset has no provider that meets its privacy and price rules, so trying once more'), texts.join('\n'));
+    assert.ok(texts.includes('done: Gemma-4-31b-it:free ranked your day and wrote the brief'), texts.join('\n'));
   });
 
   it("falls back too when the preset is missing or its answer is cut off, but not for a prompt-injection block", async () => {
@@ -247,14 +255,13 @@ describe('the os-chat preset', () => {
       json({ model: MAIN_MODEL, choices: [{ finish_reason: 'length', message: { content: 'half' } }] }),
     ]) {
       mock.restoreAll();
-      const models: string[] = [];
+      const tries: boolean[] = [];
       stubFetch(async (_url, init) => {
-        const { model } = JSON.parse(String(init?.body));
-        models.push(model);
-        return model === '@preset/os-chat' ? presetReply.clone() : brief('# Good morning\n\nBody', 'acme/free:free');
+        tries.push(lastResort(init));
+        return lastResort(init) ? brief('# Good morning\n\nBody', 'acme/free:free') : presetReply.clone();
       });
-      assert.match(await createOpenRouterComposer('k')(input), /Written by acme\/free:free, a free model/);
-      assert.deepEqual(models, ['@preset/os-chat', 'openrouter/free']);
+      assert.match(await createOpenRouterComposer('k')(input), /Written by acme\/free:free through a provider that may keep prompts/);
+      assert.deepEqual(tries, [false, true]);
     }
     mock.restoreAll();
     let calls = 0;
@@ -264,18 +271,16 @@ describe('the os-chat preset', () => {
     assert.match(describeComposeError(blocked), /flagged possible prompt injection/);
   });
 
-  it('gives both reasons when the free router fails too', async () => {
-    stubFetch(async (_url, init) => (JSON.parse(String(init?.body)).model === '@preset/os-chat'
-      ? json({ error: { code: 402, message: 'needs credits' } }, 402)
-      : json({ error: { code: 404, message: 'No endpoints found matching your data policy' } }, 404)));
-    const error = await createOpenRouterComposer('k')(input).catch((e) => e);
-    assert.equal(describeComposeError(error), "the OpenRouter key is out of credit or over its budget, and no free model could write it either: no free provider that doesn't keep prompts was available");
+  it('gives both reasons when the last resort fails too', async () => {
+    stubFetch(async (_url, init) => (lastResort(init)
+      ? json({ error: { code: 404, message: 'No endpoints found matching your data policy' } }, 404)
+      : json({ error: { code: 502, message: 'Provider returned error' } }, 502)));
+    const error = await createOpenRouterComposer('k', { sleep: async () => undefined })(input).catch((e) => e);
+    assert.match(describeComposeError(error), /, and the free models couldn't write it either, even from providers that may keep prompts: no provider of the free models was available$/);
     mock.restoreAll();
-    stubFetch(async (_url, init) => (JSON.parse(String(init?.body)).model === '@preset/os-chat'
-      ? json({ error: { code: 402, message: 'needs credits' } }, 402)
-      : json({ error: { code: 429, message: 'Rate limit exceeded: free-models-per-day.' } }, 429)));
+    stubFetch(async () => json({ error: { code: 429, message: 'Rate limit exceeded: free-models-per-day.' } }, 429));
     const limited = await createOpenRouterComposer('k', { sleep: async () => undefined })(input).catch((e) => e);
-    assert.match(describeComposeError(limited), /no free model could write it either: today's free OpenRouter requests are used up/);
+    assert.match(describeComposeError(limited), /couldn't write it either, even from providers that may keep prompts: today's free OpenRouter requests are used up/);
   });
 
   it('stops at a rejected key without sending the brief', async () => {
@@ -296,23 +301,25 @@ describe('the os-chat preset', () => {
     assert.match(describeComposeError(policy), /no provider of the os-chat preset's models meets its rules/);
   });
 
-  it('always writes an unranked digest as the last resort, when OpenRouter is unreachable or the AI setup throws', async () => {
+  it('never writes an unranked brief: no key, an unreachable OpenRouter, a broken setup or an empty answer all end in an error', async () => {
+    const noKey = setup({ noKey: true });
+    await assert.rejects(noKey.os.generateBrief('morning'), /Add your OpenRouter key in Settings/);
+
     stubFetch(async () => { throw new TypeError('Network request failed'); });
     const store = newStore();
     store.setSecret('openrouter', 'sk-or-test-key');
     const os = createOs({ store, createGateway: () => fakeGateway().gateway, now: () => NOW });
-    const brief = await os.generateBrief('morning');
-    assert.equal(brief.generator, 'digest');
-    assert.match(brief.markdown, /Unranked digest: OpenRouter couldn't be reached/);
+    await assert.rejects(os.generateBrief('morning'), /No brief was written: OpenRouter couldn't be reached/);
+    mock.restoreAll();
 
     const keyed = newStore();
     keyed.setSecret('openrouter', 'sk-or-test-key');
     const broken = createOs({ store: keyed, createGateway: () => fakeGateway().gateway, now: () => NOW, createComposer: () => { throw new Error('setup broke'); } });
-    assert.match((await broken.generateBrief('morning')).markdown, /Unranked digest: setup broke/);
+    await assert.rejects(broken.generateBrief('morning'), /No brief was written: setup broke/);
 
-    const empty = await setup({ composer: async () => '' }).os.generateBrief('morning');
-    assert.equal(empty.generator, 'digest');
-    assert.match(empty.markdown, /empty brief/);
+    const empty = setup({ composer: async () => '' });
+    await assert.rejects(empty.os.generateBrief('morning'), /empty brief/);
+    for (const s of [noKey.store, store, keyed, empty.store]) assert.equal(s.latestBrief(), null);
   });
 });
 
@@ -610,24 +617,18 @@ describe('brief composition', () => {
     assert.ok(brief.markdown.includes('- **Gmail:** Last email'));
   });
 
-  it('falls back to an honest digest when the AI step fails', async () => {
-    const { os } = await connected({ composer: async () => { throw new Error('the AI model declined this brief'); } });
-    const brief = await os.generateBrief('morning');
-    assert.equal(brief.generator, 'digest');
-    assert.ok(brief.markdown.includes('Contract due Friday'));
-    assert.ok(brief.markdown.includes('the AI model declined this brief'));
-    assert.ok(brief.markdown.includes('left out rather than guessed'));
-    assert.ok(!brief.markdown.includes('meet.google'));
+  it('writes no brief when the AI step fails, and says why', async () => {
+    const { os, store } = await connected({ composer: async () => { throw new Error('the AI model declined this brief'); } });
+    const steps: ProgressStep[] = [];
+    await assert.rejects(os.generateBrief('morning', false, (step) => steps.push(step)), /No brief was written: the AI model declined this brief/);
+    assert.equal(store.latestBrief(), null);
+    like(steps.at(-1)!, { key: 'rank', state: 'warn' });
   });
 
-  it('writes a digest with no OpenRouter key', async () => {
-    const { os } = await connected();
-    const brief = await os.generateBrief('morning');
-    assert.equal(brief.generator, 'digest');
-    assert.ok(brief.markdown.includes('no OpenRouter key is set'));
-    assert.ok(brief.markdown.includes('Nothing is marked as a signal'));
-    assert.ok(!brief.markdown.includes('passcode'));
-    assert.equal(brief.sources[0]!.summary, 'Last email, 1 unread. Latest: Contract due Friday from pat@example.com.');
+  it('asks for an OpenRouter key instead of writing a brief without one', async () => {
+    const { os, store } = await connected({ noKey: true });
+    await assert.rejects(os.generateBrief('morning'), /Add your OpenRouter key in Settings, under Model, to write a brief/);
+    assert.equal(store.latestBrief(), null);
   });
 
   it('asks for a day plan covering the whole day, 07:00 to 00:00, for every kind of brief', () => {
@@ -800,12 +801,12 @@ describe('ledger', () => {
     now = new Date(NOW.getTime() + 60_000);
     await os.generateBrief('evening');
     assert.deepEqual(seen!.updates.map((u) => u.text), ['Before']);
-    // A digest never read the updates, so they're sent again until an AI reads them.
+    // A failed brief isn't saved, so the updates are sent again until an AI reads them.
     now = new Date(NOW.getTime() + 120_000);
     await os.addUpdate('After');
     ai = false;
     now = new Date(NOW.getTime() + 180_000);
-    await os.generateBrief('evening');
+    await assert.rejects(os.generateBrief('evening'), /down/);
     ai = true;
     now = new Date(NOW.getTime() + 240_000);
     for (let i = 0; i < 11; i++) await os.addUpdate(i === 10 ? 'x'.repeat(400) : `u${i}`);
@@ -824,15 +825,6 @@ describe('ledger', () => {
     await os.generateBrief('morning');
     assert.deepEqual(seen!.updates.map((u) => u.text), ['Recent']);
     assert.equal((await os.ledger()).entries.length, 2);
-  });
-
-  it('shows updates in a digest too', async () => {
-    const { os } = await connected();
-    await os.saveWoop({ wish: 'Ship the beta', outcome: '', obstacle: 'I polish forever', obstacleTag: 'perfectionism', cue: 'afternoon', plan: 'ship the rough version' });
-    await os.addUpdate('Fixed the login bug');
-    const { markdown } = await os.generateBrief('morning');
-    assert.ok(markdown.includes('- ⚪ Ship the beta'));
-    assert.ok(markdown.includes('Fixed the login bug'));
   });
 
   it("can't close its tag in the prompt", () => {
@@ -863,18 +855,18 @@ describe('note for next brief', () => {
     assert.equal(extractNote(null), null);
   });
 
-  it('carries into the next brief, and a digest keeps it alive', async () => {
+  it('carries into the next brief, and a failed brief leaves it in place', async () => {
     let now = NOW;
     const seen: BriefInput[] = [];
-    const replies = ['# A\n### Note for Next Brief\nCheck the contract first.'];
+    // The first brief leaves a note, the second fails, the third is written.
+    const replies: Array<string | null> = ['# A\n### Note for Next Brief\nCheck the contract first.', null, '# B'];
     const composer: Composer = async (input) => { seen.push(input); const reply = replies.shift(); if (!reply) throw new Error('down'); return reply; };
     const { os } = await connected({ composer, clock: () => now });
     const first = await os.generateBrief('morning');
     assert.match(first.markdown, /### Sources/);
     now = new Date(NOW.getTime() + 1000);
-    const second = await os.generateBrief('evening');
+    await assert.rejects(os.generateBrief('evening'), /down/);
     assert.equal(seen[1]!.previousNote, 'Check the contract first.');
-    assert.equal(second.generator, 'digest');
     now = new Date(NOW.getTime() + 2000);
     await os.generateBrief('morning');
     assert.equal(seen[2]!.previousNote, 'Check the contract first.');

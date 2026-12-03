@@ -85,15 +85,15 @@ export function FirstBriefScreen({ api, status, onDone }: { api: Api; status: St
       <Body muted>After this, set your goal for the week in the Goals tab. It takes under five minutes, and every brief ranks against it.</Body>
       {status.openrouter ? null : (
         <Field
-          label="OpenRouter API key (optional)"
+          label="OpenRouter API key"
           value={openRouterKey}
           onChangeText={setOpenRouterKey}
           secureTextEntry
-          hint="An AI model ranks your items and writes the brief, and your tool data is sent through OpenRouter to do that. Without a key you get a plain list of what was found."
+          hint="An AI model ranks your items against your goals and writes the brief, and your tool data is sent through OpenRouter to do that. The models are free; the key is needed."
         />
       )}
       <ErrorNote message={error} />
-      <Button label={busy ? 'Reading your tools and writing…' : hour < 16 ? 'Write my morning brief' : 'Write my brief'} busy={busy} onPress={() => void generate()} />
+      <Button label={busy ? 'Reading your tools and writing…' : hour < 16 ? 'Write my morning brief' : 'Write my brief'} busy={busy} disabled={!status.openrouter && !openRouterKey.trim()} onPress={() => void generate()} />
     </Screen>
   );
 }

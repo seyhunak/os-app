@@ -6,7 +6,7 @@ You need:
 
 - Node 22.13 or newer, to build the app
 - Xcode and an Apple ID for iPhone, or Android Studio for Android
-- A [Composio API key](https://composio.dev). An [OpenRouter API key](https://openrouter.ai/keys), with credit, and the `os-chat` preset is optional: without it, briefs are a plain digest
+- A [Composio API key](https://composio.dev). An [OpenRouter API key](https://openrouter.ai/keys) and the `os-chat` preset. The models are free, but without the key no brief is written
 
 ## 1. Get the code
 
@@ -64,7 +64,7 @@ cd app && npx expo run:android --variant release
 
 1. **Composio.** Paste your Composio API key. It's checked with Composio, then kept in the phone's Keychain or Keystore.
 2. **Tools.** Choose what your brief reads, and connect each tool through Composio. Tools are grouped by category, A to Z, and only the ones you tick are read.
-3. **First brief.** If you use OpenRouter, create the [preset](#openrouter-preset) and add your key, then write your first brief. Then set this week's goal in the Goals tab, with WOOP.
+3. **First brief.** Create the [preset](#openrouter-preset) and add your OpenRouter key, then write your first brief. A brief can't be written without the key. Then set this week's goal in the Goals tab, with WOOP.
 4. **Schedule.** Add a schedule and allow notifications. At each time, the phone reminds you, and the brief is written when you open it. See [Schedules](README.md#schedules).
 
 ## OpenRouter preset
@@ -72,7 +72,7 @@ cd app && npx expo run:android --variant release
 Every AI call goes to an OpenRouter preset named `os-chat`, so it has to exist in the account your key belongs to.
 
 1. Open [openrouter.ai/settings/presets](https://openrouter.ai/settings/presets) and create a preset with the slug `os-chat`.
-2. Models, in this order: `qwen/qwen3-30b-a3b-instruct-2507` first, then `mistralai/mistral-small-24b-instruct-2501` and `google/gemma-3-12b-it` as backups.
+2. Models, in this order: `google/gemma-4-31b-it:free` first, then `nvidia/nemotron-3-ultra-550b-a55b:free` and `nvidia/nemotron-3.5-super-vl:free` as backups. OS sends this list with every request, so the preset's own list only matters for other apps that use it.
 3. Provider settings:
 
    ```json
@@ -85,8 +85,8 @@ Every AI call goes to an OpenRouter preset named `os-chat`, so it has to exist i
    }
    ```
 
-   In the form, that's **Include Provider Preferences** ticked, **sort** set to price, **How to route between models** left on **Fallback** (OpenRouter saves this as `partition: null`), **data_collection** set to deny, **max_price** 0.20 and 0.60, and **Require parameters** set to Yes. Don't choose **Sort** for routing: it would send most requests to the cheapest model, Gemma, instead of Qwen.
-4. Save it, and add some credit to the account. These models aren't free. Without credit, OS falls back to a free model through OpenRouter's free router when one that doesn't keep prompts is up, and says so at the top of the brief.
+   In the form, that's **Include Provider Preferences** ticked, **sort** set to price, **How to route between models** left on **Fallback** (OpenRouter saves this as `partition: null`), **data_collection** set to deny, **max_price** 0.20 and 0.60, and **Require parameters** set to Yes. Don't choose **Sort** for routing: it would mix the models instead of trying the main one first.
+4. Save it. The models are free, so no credit is needed, but $10 of credit raises the free limit from 50 to 1,000 requests a day.
 
 Leave the system prompt empty: OS sends its own.
 
@@ -134,8 +134,8 @@ Then build onto your phone again, as in step 2. Your data stays on the phone acr
 |---|---|
 | "Composio didn't accept that key" | Copy the key again from Composio's Settings → Project Settings → API Keys |
 | A tool shows as failed in the brief | Reconnect it in Settings → Tools, or at [composio.dev](https://composio.dev). OS waits an hour before trying a failed tool again, unless you tap Refetch |
-| A plain brief instead of an AI one | The brief says why: no OpenRouter key, or both the `os-chat` preset and the free fallback failed, such as no credit and no privacy-safe free provider, or today's free requests used up |
-| "Written by …, a free model from OpenRouter's free router" | The preset couldn't answer, and the line says why. Usually the key needs credit |
+| "No brief was written" | The progress sheet says why: no OpenRouter key, a rejected key, or no free model could answer, such as today's free requests used up |
+| "Written by … through a provider that may keep prompts" | No provider that doesn't keep prompts could answer, and the line says why |
 | "OpenRouter has no preset named os-chat" | Create it as in [OpenRouter preset](#openrouter-preset), in the same account as the key |
 | No reminder at a scheduled time | Allow notifications for OS in the phone's Settings. The brief is still written the next time you open the app |
 | A scheduled brief didn't appear | Schedules write the brief when you open the reminder or the app, not in the background |

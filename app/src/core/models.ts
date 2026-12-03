@@ -1,7 +1,7 @@
 /**
- * Every OpenRouter chat call names one preset, os-chat, instead of a model. The preset lives in
- * your OpenRouter account (openrouter.ai/settings/presets) and holds the models, their order and
- * the provider rules, so OpenRouter picks the model and falls back on its own.
+ * Every OpenRouter chat call names one preset, os-chat. The preset lives in your OpenRouter account
+ * (openrouter.ai/settings/presets) and holds the provider rules. The request names the free models
+ * to use, so OpenRouter picks among them and falls back on its own.
  */
 
 export const OPENROUTER_URL = 'https://openrouter.ai/api/v1';
@@ -10,10 +10,15 @@ export const PRESET = 'os-chat';
 /** What goes in a request's `model` field to use the preset. */
 export const PRESET_MODEL = `@preset/${PRESET}`;
 
-/** The preset's main model. A brief written by any other says which backup wrote it. */
-export const MAIN_MODEL = 'qwen/qwen3-30b-a3b-instruct-2507';
+/**
+ * Every call goes to the preset with these free models, best first, sent as the request's `models`.
+ * OpenRouter merges a request with its preset field by field, so this list takes the place of the
+ * preset's own while its provider rules still apply. Picked from openrouter.ai/models?q=free by
+ * running the real brief prompt through each; see `docs/free-models.md`.
+ */
+export const MAIN_MODEL = 'google/gemma-4-31b-it:free';
 /** Tried in this order when the main model can't answer. */
-export const BACKUP_MODELS = ['mistralai/mistral-small-24b-instruct-2501', 'google/gemma-3-12b-it'] as const;
+export const BACKUP_MODELS = ['nvidia/nemotron-3-ultra-550b-a55b:free', 'nvidia/nemotron-3.5-super-vl:free'] as const;
 export const PRESET_MODELS = [MAIN_MODEL, ...BACKUP_MODELS] as const;
 
 /**
@@ -35,18 +40,30 @@ export const PRESET_PROVIDER = {
 } as const;
 
 /**
- * OpenRouter's router to whatever free model is up. Tried once, only when the preset can't answer,
- * such as when the key is out of credit. Only providers that don't keep prompts are allowed.
+ * OpenRouter's router to whatever free model is up, the very last model tried.
  */
 export const FREE_ROUTER = 'openrouter/free';
-/** Free models often think before answering, so they get room for that too. Free, so the room costs nothing. */
+
+/**
+ * The last resort, when no provider that keeps nothing could answer: the same free models, then the
+ * free router, from providers that may keep or train on prompts. Many free endpoints only come that
+ * way. A brief written like this says so at the top.
+ */
+export const LOGGING_FALLBACK = {
+  models: [...PRESET_MODELS, FREE_ROUTER],
+  provider: { data_collection: 'allow', allow_fallbacks: true },
+} as const;
+
+/** Free models may think before answering, so they get room for that too. Free, so it costs nothing. */
 export const FREE_TOKENS = 16_000;
 
-/** Room for the brief. None of the preset's models think, so all of it goes to the answer. */
-export const BRIEF_TOKENS = 5_000;
+/** Room for the brief, with space for a model that thinks first. */
+export const BRIEF_TOKENS = FREE_TOKENS;
 
 /** "qwen/qwen3-30b-a3b-instruct-2507" reads as "qwen3-30b-a3b-instruct-2507". */
 export const modelName = (id: string) => id.split('/').pop() ?? id;
 
-/** OpenRouter may answer with a dated or suffixed id, such as "google/gemma-3-12b-it:free". */
-export const isMainModel = (id: string | null | undefined) => !id || id.split(':')[0] === MAIN_MODEL;
+/** "google/gemma-4-31b-it-20260402:free" is "google/gemma-4-31b-it". */
+export const baseModel = (id: string) => id.split(':')[0]!.replace(/-\d{8}$/, '');
+/** OpenRouter may answer with a dated or suffixed id, such as "google/gemma-4-31b-it-20260402:free". */
+export const isMainModel = (id: string | null | undefined) => !id || baseModel(id) === baseModel(MAIN_MODEL);
