@@ -1,22 +1,20 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Platform, Pressable, Text, View } from 'react-native';
 import { requestRecordingPermissionsAsync, useAudioStream } from 'expo-audio';
-import type { VoiceSettings } from './core/os';
+import { DEFAULT_VOICE_SETTINGS, type VoiceSettings } from './core/os';
 import {
-  DEFAULT_SPEECH_VOICE, DEFAULT_VOICE_LANGUAGE, DEFAULT_WHISPER_MODEL, describeSpeechError, MAX_DICTATION_SECONDS, speechText, toWhisperPcm, ttsModelName,
+  describeSpeechError, MAX_DICTATION_SECONDS, PHONON_MAX_CHARS, phononSpeaks, phononVoiceName, speechText, toWhisperPcm, ttsModelName,
   WHISPER_RATE,
 } from './core/voice';
-import { hasModel, playAudio, prepareAudio, speakOnDevice, transcribe, type Playback } from './speech';
+import { hasModel, hasPhonon, phononAvailable, playAudio, prepareAudio, speakOnDevice, speakWithPhonon, transcribe, type Playback } from './speech';
 import type { Api } from './api';
 import { F, R, useColors } from './ui';
 
-const DEFAULT_VOICE: VoiceSettings = { language: DEFAULT_VOICE_LANGUAGE, whisperModel: DEFAULT_WHISPER_MODEL, speechVoice: DEFAULT_SPEECH_VOICE };
-
-const VoiceContext = createContext<VoiceSettings>(DEFAULT_VOICE);
+const VoiceContext = createContext<VoiceSettings>(DEFAULT_VOICE_SETTINGS);
 export const useVoice = () => useContext(VoiceContext);
 
 export function VoiceProvider({ value, children }: { value: VoiceSettings | undefined; children: ReactNode }) {
-  return <VoiceContext.Provider value={value ?? DEFAULT_VOICE}>{children}</VoiceContext.Provider>;
+  return <VoiceContext.Provider value={value ?? DEFAULT_VOICE_SETTINGS}>{children}</VoiceContext.Provider>;
 }
 
 /** Voice needs native modules, which the web build doesn't have. */
@@ -121,8 +119,8 @@ export function MicButton({ onText, label = 'Dictate' }: { onText(text: string):
 type ListenState = 'idle' | 'loading' | 'playing';
 
 /**
- * Reads a brief aloud. The free OpenRouter voice is tried first when it's chosen in Settings; if
- * there's no key or it fails, the phone's own voice reads it and a note says why.
+ * Reads a brief aloud with the voice chosen in Settings: Phonon on this phone, or the free
+ * OpenRouter voice. When that can't read it, the phone's built-in voice does and a note says why.
  */
 export function ListenButton({ api, markdown }: { api: Api; markdown: string }) {
   const c = useColors();
@@ -140,10 +138,42 @@ export function ListenButton({ api, markdown }: { api: Api; markdown: string }) 
     playback.current = speakOnDevice(speechText(markdown), voice.language, done);
     setState('playing');
   };
+  const withPhonon = async () => {
+    const why = !phononAvailable
+      ? 'Phonon needs iOS 18 or later'
+      : !phononSpeaks(voice.language)
+        ? 'Phonon reads only English'
+        : !hasPhonon()
+          ? "the Phonon voice isn't downloaded yet"
+          : null;
+    if (why) {
+      setNote(`Read by this phone, because ${why}.`);
+      return onDevice();
+    }
+    setState('loading');
+    let finished = false;
+    try {
+      const reading = await speakWithPhonon(speechText(markdown, PHONON_MAX_CHARS), voice.phononVoice, (error) => {
+        finished = true;
+        if (error) setNote(`Phonon stopped partway: ${error}`);
+        done();
+      });
+      if (cancelled.current) return reading.stop();
+      if (finished) return;
+      playback.current = reading;
+      setBy(voice.phononVoice === 'default' ? 'Phonon' : `Phonon · ${phononVoiceName(voice.phononVoice)}`);
+      setState('playing');
+    } catch (e) {
+      if (cancelled.current) return;
+      setNote(`Read by this phone, because ${e instanceof Error ? e.message : 'Phonon failed'}.`);
+      onDevice();
+    }
+  };
   const listen = async () => {
     setNote(null);
     cancelled.current = false;
     if (voice.speechVoice === 'device') return onDevice();
+    if (voice.speechVoice === 'phonon') return withPhonon();
     setState('loading');
     try {
       const speech = await api.speak(markdown);

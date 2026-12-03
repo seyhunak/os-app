@@ -3,7 +3,8 @@ import { OPENROUTER_URL } from './models';
 
 /**
  * Voice: speech to text runs Whisper on this phone, so what you say never leaves it. Reading a
- * brief aloud uses a free text-to-speech model through OpenRouter, or the phone's own voice.
+ * brief aloud uses Phonon on this phone, a free text-to-speech model through OpenRouter, or the
+ * phone's own voice.
  * This file has no React Native imports, so the tests run it as is.
  */
 
@@ -121,10 +122,54 @@ export const TTS_TIMEOUT_MS = 60_000;
 /** Fish Audio reads up to about this many characters well in one request. */
 export const TTS_MAX_CHARS = 4_000;
 
-/** Who reads a brief aloud: a free model through OpenRouter, or the phone's own voice. */
-export type SpeechVoice = 'openrouter' | 'device';
-export const DEFAULT_SPEECH_VOICE: SpeechVoice = 'openrouter';
-export const isSpeechVoice = (value: unknown): value is SpeechVoice => value === 'openrouter' || value === 'device';
+/**
+ * Who reads a brief aloud: Phonon on this phone, a free model through OpenRouter, or the phone's
+ * built-in voice.
+ */
+export type SpeechVoice = 'phonon' | 'openrouter' | 'device';
+export const DEFAULT_SPEECH_VOICE: SpeechVoice = 'phonon';
+export const isSpeechVoice = (value: unknown): value is SpeechVoice => value === 'phonon' || value === 'openrouter' || value === 'device';
+
+/**
+ * Phonon 31m, Gradium's on-device text to speech (Apache 2.0), as the Core ML bundle from the
+ * xn-ptts release that the app's native module is built from. English only. It runs on the
+ * Neural Engine, much faster than it plays, and sends nothing anywhere.
+ */
+export const PHONON_RELEASE = '0.8.0';
+export const PHONON_MODEL = {
+  url: `https://github.com/gradium-ai/xn-ptts/releases/download/v${PHONON_RELEASE}/phonon-31m-en-coreml.zip`,
+  bytes: 94_440_629,
+} as const;
+
+/** The everyday voices of the 38 in the bundle, leaving out the characters (dragons, ogres). */
+export const PHONON_VOICES = [
+  ['default', 'Phonon', 'US'],
+  ['Harper', 'Harper', 'US'],
+  ['Hadley', 'Hadley', 'US'],
+  ['Everly', 'Everly', 'US'],
+  ['Preston', 'Preston', 'US'],
+  ['Miles', 'Miles', 'US'],
+  ['Trevor', 'Trevor', 'US'],
+  ['Maeve', 'Maeve', 'UK'],
+  ['Imogen', 'Imogen', 'UK'],
+  ['Bryony', 'Bryony', 'UK'],
+  ['Edwin', 'Edwin', 'UK'],
+  ['Hugh', 'Hugh', 'UK'],
+  ['Spencer', 'Spencer', 'UK'],
+] as const;
+export type PhononVoice = (typeof PHONON_VOICES)[number][0];
+export const DEFAULT_PHONON_VOICE: PhononVoice = 'default';
+export const isPhononVoice = (value: unknown): value is PhononVoice => PHONON_VOICES.some(([id]) => id === value);
+export const phononVoiceName = (id: PhononVoice) => PHONON_VOICES.find(([v]) => v === id)![1];
+
+/**
+ * Phonon speaks English only. Reading in another language it would mangle the words, so the
+ * phone's own voice reads instead. 'auto' means the briefs are taken as they come, in English.
+ */
+/** Phonon streams as it speaks, so a whole brief is fine; this only guards against a runaway one. */
+export const PHONON_MAX_CHARS = 20_000;
+
+export const phononSpeaks = (language: VoiceLanguage) => language === 'auto' || language === 'en';
 
 /**
  * A brief, as it should sound. Markdown marks, links, emoji and score readouts are dropped, and

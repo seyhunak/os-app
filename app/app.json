@@ -39,6 +39,14 @@
           "recordAudioAndroid": true,
           "enableBackgroundPlayback": false
         }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "ios": {
+            "deploymentTarget": "18.0"
+          }
+        }
       ]
     ],
     "scheme": "os"

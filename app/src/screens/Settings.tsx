@@ -6,12 +6,12 @@ import { ToolList } from '../ToolList';
 import { FREE_ROUTER, PRESET_MODEL, PRESET_MODELS, PRESET_PROVIDER } from '../core/models';
 import { DEFAULT_ENERGY_PEAK, ENERGY_PEAK_LABEL, ENERGY_PEAK_PROFILE, ENERGY_PEAKS, type EnergyPeak } from '../core/compose';
 import { Button, Card, Chip, ErrorNote, Field, message, Screen, Section, Title, useColors, F } from '../ui';
-import type { VoiceSettings } from '../core/os';
+import { DEFAULT_VOICE_SETTINGS, type VoiceSettings } from '../core/os';
 import {
-  DEFAULT_SPEECH_VOICE, DEFAULT_VOICE_LANGUAGE, DEFAULT_WHISPER_MODEL, megabytes, TTS_MODELS, ttsModelName, VOICE_LANGUAGES, voiceLanguageName, WHISPER_MODEL_IDS,
-  WHISPER_MODELS, type WhisperModel,
+  megabytes, PHONON_MODEL, PHONON_VOICES, TTS_MODELS, ttsModelName, VOICE_LANGUAGES, voiceLanguageName, WHISPER_MODEL_IDS, WHISPER_MODELS,
+  type WhisperModel,
 } from '../core/voice';
-import { deleteModel, downloadModel, hasModel } from '../speech';
+import { deleteModel, deletePhonon, downloadModel, downloadPhonon, hasModel, hasPhonon, phononAvailable } from '../speech';
 import { voiceAvailable } from '../VoiceControls';
 
 const DOTS = '••••••••••••';
@@ -68,7 +68,7 @@ function DataSection({ api, onErased }: { api: Api; onErased(): void }) {
   const erase = async () => {
     try {
       await api.eraseEverything();
-      await Promise.all(WHISPER_MODEL_IDS.map((m) => deleteModel(m).catch(() => undefined)));
+      await Promise.all([...WHISPER_MODEL_IDS.map((m) => deleteModel(m).catch(() => undefined)), deletePhonon().catch(() => undefined)]);
       setConfirm(false);
       onErased();
     } catch (e) {
@@ -193,8 +193,6 @@ function EnergySection({ api, saved, onChanged }: { api: Api; saved: EnergyPeak;
   );
 }
 
-const DEFAULT_VOICE: VoiceSettings = { language: DEFAULT_VOICE_LANGUAGE, whisperModel: DEFAULT_WHISPER_MODEL, speechVoice: DEFAULT_SPEECH_VOICE };
-
 /**
  * The language you speak, the Whisper model that hears it on this phone, and who reads briefs
  * aloud. Each choice is saved as soon as it's picked.
@@ -227,6 +225,24 @@ function VoiceSection({ api, saved, onChanged }: { api: Api; saved: VoiceSetting
     await deleteModel(model).catch((e) => setError(message(e)));
     setTick((t) => t + 1);
   };
+  // Phonon: a fraction while downloading, 'installing' while it's checked and compiled.
+  const [phonon, setPhonon] = useState<number | 'installing' | null>(null);
+  const getPhonon = async () => {
+    setError(null);
+    setPhonon(0);
+    try {
+      await downloadPhonon((f) => setPhonon(f >= 1 ? 'installing' : f));
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setPhonon(null);
+    }
+  };
+  const removePhonon = async () => {
+    await deletePhonon().catch((e) => setError(message(e)));
+    setTick((t) => t + 1);
+  };
+  const phononReady = hasPhonon();
   const model = voice.whisperModel;
   const ready = hasModel(model);
   const downloading = progress[model];
@@ -268,15 +284,44 @@ function VoiceSection({ api, saved, onChanged }: { api: Api; saved: VoiceSetting
       <View style={{ gap: 8 }}>
         <Text style={label}>Reading briefs aloud</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          <Chip label="Phonon" selected={voice.speechVoice === 'phonon'} onPress={() => save({ speechVoice: 'phonon' })} />
           <Chip label="Free AI voice" selected={voice.speechVoice === 'openrouter'} onPress={() => save({ speechVoice: 'openrouter' })} />
           <Chip label="This phone's voice" selected={voice.speechVoice === 'device'} onPress={() => save({ speechVoice: 'device' })} />
         </View>
         <Text style={help}>
-          {voice.speechVoice === 'openrouter'
-            ? `${TTS_MODELS.map(ttsModelName).join(', then ')}, free through OpenRouter. The brief's text goes to Fish Audio, only where it isn't kept. If neither answers, this phone reads it.`
-            : 'Works offline and sends nothing. Sounds more robotic.'}
+          {voice.speechVoice === 'phonon'
+            ? "Gradium's Phonon reads on this phone, faster than it speaks, and sends nothing. English only: for other languages this phone's voice reads."
+            : voice.speechVoice === 'openrouter'
+              ? `${TTS_MODELS.map(ttsModelName).join(', then ')}, free through OpenRouter. The brief's text goes to Fish Audio, only where it isn't kept. If neither answers, this phone reads it.`
+              : 'Works offline and sends nothing. Sounds more robotic.'}
         </Text>
       </View>
+
+      {voice.speechVoice === 'phonon' ? (
+        <View style={{ gap: 8 }}>
+          <Text style={label}>Phonon voice</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {PHONON_VOICES.map(([id, name, accent]) => (
+              <Chip key={id} label={`${name} · ${accent}`} selected={voice.phononVoice === id} onPress={() => save({ phononVoice: id })} />
+            ))}
+          </View>
+          {!phononAvailable ? <Text style={help}>Phonon works in the iPhone app, on iOS 18 or later.</Text>
+            : phonon === 'installing' ? (
+              <Text accessibilityLiveRegion="polite" style={{ color: c.text, fontFamily: F.mono, fontSize: 13 }}>checking and preparing the voice</Text>
+            ) : phonon !== null ? (
+              <Text accessibilityLiveRegion="polite" style={{ color: c.text, fontFamily: F.mono, fontSize: 13 }}>{`downloading ${Math.round(phonon * 100)}%`}</Text>
+            ) : phononReady ? (
+              <Button label="Remove Phonon" variant="secondary" onPress={() => void removePhonon()} />
+            ) : (
+              <Button label={`Download Phonon, ${megabytes(PHONON_MODEL.bytes)}`} onPress={() => void getPhonon()} />
+            )}
+          {phononAvailable ? (
+            <Text style={help}>
+              {phononReady ? 'On this phone and ready. Works offline.' : 'A one-time download from Gradium on GitHub. Wi-Fi is best.'}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
       <ErrorNote message={error} />
     </View>
   );
@@ -293,8 +338,8 @@ export function SettingsScreen({ api, status, onChanged }: { api: Api; status: S
       <Section title="Energy" collapsed summary={ENERGY_PEAK_LABEL[status.energyPeak ?? DEFAULT_ENERGY_PEAK]}>
         <EnergySection api={api} saved={status.energyPeak ?? DEFAULT_ENERGY_PEAK} onChanged={onChanged} />
       </Section>
-      <Section title="Voice" collapsed summary={`${voiceLanguageName((status.voice ?? DEFAULT_VOICE).language)} · ${WHISPER_MODELS[(status.voice ?? DEFAULT_VOICE).whisperModel].label}`}>
-        <VoiceSection api={api} saved={status.voice ?? DEFAULT_VOICE} onChanged={onChanged} />
+      <Section title="Voice" collapsed summary={`${voiceLanguageName((status.voice ?? DEFAULT_VOICE_SETTINGS).language)} · ${WHISPER_MODELS[(status.voice ?? DEFAULT_VOICE_SETTINGS).whisperModel].label}`}>
+        <VoiceSection api={api} saved={status.voice ?? DEFAULT_VOICE_SETTINGS} onChanged={onChanged} />
       </Section>
       <Section title="Tools" collapsed={tools > 0} summary={tools ? `${tools} ${tools === 1 ? 'tool' : 'tools'} selected` : 'None selected'}>
         <ToolList api={api} />

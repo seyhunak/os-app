@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import { OpenRouterError } from '../src/core/compose';
 import { createOs, OsError } from '../src/core/os';
 import {
-  appendDictation, cleanTranscript, describeSpeechError, isVoiceLanguage, speechText, synthesize, ttsModelName, toWhisperPcm, TTS_MAX_CHARS, TTS_MODELS, VOICE_LANGUAGES,
+  appendDictation, cleanTranscript, describeSpeechError, isPhononVoice, isVoiceLanguage, PHONON_MODEL, PHONON_VOICES, phononSpeaks, speechText, synthesize, ttsModelName, toWhisperPcm, TTS_MAX_CHARS, TTS_MODELS, VOICE_LANGUAGES,
   WHISPER_MODELS, whisperModelUrl,
 } from '../src/core/voice';
 import { memoryStore } from './helpers';
@@ -60,6 +60,24 @@ describe('settings values', () => {
     assert.equal(whisperModelUrl('base'), 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin');
     // Multilingual models only, so every language in the list works.
     for (const m of Object.values(WHISPER_MODELS)) assert.ok(!m.file.includes('.en'));
+  });
+});
+
+describe('Phonon', () => {
+  it('downloads the Core ML bundle from the release the native module is built from', () => {
+    assert.equal(PHONON_MODEL.url, 'https://github.com/gradium-ai/xn-ptts/releases/download/v0.8.0/phonon-31m-en-coreml.zip');
+  });
+
+  it('offers everyday voices only, the default first', () => {
+    assert.equal(PHONON_VOICES[0][0], 'default');
+    assert.ok(isPhononVoice('Hugh'));
+    assert.ok(!isPhononVoice('Azgorath'));
+  });
+
+  it('reads English, and leaves other languages to the phone', () => {
+    assert.ok(phononSpeaks('auto'));
+    assert.ok(phononSpeaks('en'));
+    assert.ok(!phononSpeaks('tr'));
   });
 });
 
@@ -159,12 +177,12 @@ describe('os voice settings', () => {
     return { store, os };
   };
 
-  it('starts on auto-detect, the base model and the free voice, and saves changes', async () => {
+  it('starts on auto-detect, the base model and Phonon, and saves changes', async () => {
     const { os } = make();
-    assert.deepEqual((await os.status()).voice, { language: 'auto', whisperModel: 'base', speechVoice: 'openrouter' });
+    assert.deepEqual((await os.status()).voice, { language: 'auto', whisperModel: 'base', speechVoice: 'phonon', phononVoice: 'default' });
     await os.saveVoice({ language: 'tr', whisperModel: 'small' });
-    await os.saveVoice({ speechVoice: 'device' });
-    assert.deepEqual((await os.status()).voice, { language: 'tr', whisperModel: 'small', speechVoice: 'device' });
+    await os.saveVoice({ speechVoice: 'device', phononVoice: 'Maeve' });
+    assert.deepEqual((await os.status()).voice, { language: 'tr', whisperModel: 'small', speechVoice: 'device', phononVoice: 'Maeve' });
   });
 
   it('refuses unknown values and keeps what was saved', async () => {
@@ -173,6 +191,7 @@ describe('os voice settings', () => {
     await assert.rejects(os.saveVoice({ language: 'klingon' as never }), OsError);
     await assert.rejects(os.saveVoice({ whisperModel: 'large' as never }), OsError);
     await assert.rejects(os.saveVoice({ speechVoice: 'radio' as never }), OsError);
+    await assert.rejects(os.saveVoice({ phononVoice: 'Grub the Ogre' as never }), OsError);
     assert.equal((await os.status()).voice?.language, 'de');
   });
 
@@ -180,7 +199,8 @@ describe('os voice settings', () => {
     const { os, store } = make();
     store.setSetting('voice_language', 'xx');
     store.setSetting('whisper_model', 'medium');
-    assert.deepEqual((await os.status()).voice, { language: 'auto', whisperModel: 'base', speechVoice: 'openrouter' });
+    store.setSetting('phonon_voice', 'Nobody');
+    assert.deepEqual((await os.status()).voice, { language: 'auto', whisperModel: 'base', speechVoice: 'phonon', phononVoice: 'default' });
   });
 
   it('reads a brief as plain text with the saved OpenRouter key', async () => {
