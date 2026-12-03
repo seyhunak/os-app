@@ -10,7 +10,7 @@ export function timeoutSignal(ms: number): AbortSignal {
 }
 
 export const SOURCES_MARKER = '{{SOURCES}}';
-import { BRIEF_TOKENS, FREE_ROUTER, FREE_TOKENS, isMainModel, MAIN_MODEL, modelName, OPENROUTER_URL, PRESET, PRESET_MODEL } from './models';
+import { BRIEF_TOKENS, FREE_TOKENS, isMainModel, LOGGING_FALLBACK, MAIN_MODEL, modelName, OPENROUTER_URL, PRESET, PRESET_MODEL, PRESET_MODELS } from './models';
 
 export { modelName };
 export type Provider = 'openrouter';
@@ -278,7 +278,7 @@ export const stopsFallback = (error: unknown) =>
 /** Free models share a daily request limit, which is low on a key with little credit. */
 export const isDailyLimit = (error: unknown) => error instanceof OpenRouterError && error.status === 429 && /per[- ]day/i.test(error.message);
 
-/** The preset couldn't answer, and neither could a free model. Carries both reasons. */
+/** The preset couldn't answer, and neither could the last resort. Carries both reasons. */
 export class FallbackError extends Error {
   constructor(readonly preset: unknown, readonly free: unknown) {
     super(free instanceof Error ? free.message : 'the free fallback failed');
@@ -286,10 +286,10 @@ export class FallbackError extends Error {
 }
 
 /**
- * What a free-router request adds: the router picks a free model, thinking is kept out of the
- * answer, and only providers that don't keep prompts are allowed, since tool data can include email.
+ * The last resort: the same free models, then the free router, from providers that may keep
+ * prompts. Only tried when no provider that keeps nothing could answer.
  */
-const FREE_REQUEST = { model: FREE_ROUTER, reasoning: { exclude: true }, provider: { data_collection: 'deny' } } as const;
+const LOGGING_REQUEST = { models: [...LOGGING_FALLBACK.models], provider: { ...LOGGING_FALLBACK.provider } };
 
 /** Waits before the one retry, when OpenRouter or every provider was only busy. */
 export const RETRY_DELAYS_MS = [3_000];
@@ -300,16 +300,16 @@ export interface ChatRequest {
   user: string;
   maxTokens: number;
   timeoutMs: number;
-  /** Another model than the preset, such as the free router. */
-  model?: string;
+  /** The models to try, in order, in place of the preset's own. */
+  models?: string[];
   reasoning?: Record<string, unknown>;
   provider?: Record<string, unknown>;
 }
 
 /**
- * One chat call, to the os-chat preset unless `request.model` names another. The preset picks the
- * model, falls back to its backups and applies its provider rules, so a preset request names no
- * model or provider of its own.
+ * One chat call, to the os-chat preset with the free models. OpenRouter tries them in order under
+ * the preset's provider rules. Thinking is kept out of the answer. `request.provider` replaces the
+ * preset's rules, which only the last resort does.
  */
 export async function chat(apiKey: string, request: ChatRequest): Promise<{ text: string; model: string | null; finish: string | null }> {
   const response = await fetch(`${OPENROUTER_URL}/chat/completions`, {
@@ -317,9 +317,10 @@ export async function chat(apiKey: string, request: ChatRequest): Promise<{ text
     headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', 'X-Title': 'OS' },
     signal: timeoutSignal(request.timeoutMs),
     body: JSON.stringify({
-      model: request.model ?? PRESET_MODEL,
+      model: PRESET_MODEL,
+      models: request.models ?? [...PRESET_MODELS],
       max_tokens: request.maxTokens,
-      ...(request.reasoning ? { reasoning: request.reasoning } : {}),
+      reasoning: request.reasoning ?? { exclude: true },
       ...(request.provider ? { provider: request.provider } : {}),
       messages: [
         { role: 'system', content: request.system },
@@ -362,9 +363,9 @@ const withNotice = (text: string, notice: string) =>
   (/^# .*\n/.test(text) ? text.replace(/^(# .*\n)/, `$1\n${notice}\n`) : `${notice}\n\n${text}`);
 
 /**
- * Has the os-chat preset write the brief. A brief written by a backup model says which one. If the
- * preset can't write it, such as when the key is out of credit, a free model gets one go through
- * OpenRouter's free router, and the brief says so.
+ * Has the os-chat preset write the brief with the free models. A brief written by a backup model
+ * says which one. If no provider that keeps nothing could write it, the same models get one more go
+ * from providers that may keep prompts, and the brief says so at the top.
  */
 export function createOpenRouterComposer(apiKey: string, options: ComposerOptions = {}): Composer {
   const sleep = options.sleep ?? defaultSleep;
@@ -402,7 +403,7 @@ export function createOpenRouterComposer(apiKey: string, options: ComposerOption
       return withNotice(answer.text, `> Written by ${answer.model}, a backup in the ${PRESET} preset, because ${modelName(MAIN_MODEL)} couldn't write it.`);
     } catch (error) {
       const stop = stopsFallback(error);
-      progress?.({ key, text: `The ${PRESET} preset ${whyFailed(error)}${stop ? '' : ', so trying a free model'}`, state: 'warn' });
+      progress?.({ key, text: `The ${PRESET} preset ${whyFailed(error)}${stop ? '' : ', so trying once more'}`, state: 'warn' });
       if (stop) {
         options.onRoute?.({ via: 'failed', model: null, task: 'brief', reason: describeComposeError(error) });
         throw error;
@@ -411,15 +412,15 @@ export function createOpenRouterComposer(apiKey: string, options: ComposerOption
     }
 
     const freeKey = 'model:free';
-    progress?.({ key: freeKey, text: "Asking a free model through OpenRouter's free router", state: 'running' });
+    progress?.({ key: freeKey, text: 'Asking the free models again, from providers that may keep prompts', state: 'running' });
     try {
-      const answer = await ask({ ...FREE_REQUEST, maxTokens: FREE_TOKENS }, 'wait:free');
+      const answer = await ask({ ...LOGGING_REQUEST, maxTokens: FREE_TOKENS }, 'wait:free');
       const writer = answer.model ?? 'a free model';
-      progress?.({ key: freeKey, text: `${capitalize(modelName(writer))}, a free model, ranked your day and wrote the brief`, state: 'done' });
+      progress?.({ key: freeKey, text: `${capitalize(modelName(writer))} ranked your day and wrote the brief`, state: 'done' });
       options.onRoute?.({ via: 'free', model: answer.model, task: 'brief' });
-      return withNotice(answer.text, `> Written by ${writer}, a free model from OpenRouter's free router, because the ${PRESET} preset ${whyFailed(presetError)}.`);
+      return withNotice(answer.text, `> Written by ${writer} through a provider that may keep prompts, because the ${PRESET} preset ${whyFailed(presetError)}.`);
     } catch (error) {
-      progress?.({ key: freeKey, text: `The free router ${whyFailed(error)}`, state: 'warn' });
+      progress?.({ key: freeKey, text: `The free models ${whyFailed(error)}`, state: 'warn' });
       const failure = new FallbackError(presetError, error);
       options.onRoute?.({ via: 'failed', model: null, task: 'brief', reason: describeComposeError(failure) });
       throw failure;
@@ -490,8 +491,8 @@ export async function verifyOpenRouterKey(apiKey: string): Promise<void> {
 
 export function describeComposeError(error: unknown): string {
   if (error instanceof FallbackError) {
-    const free = isPolicyError(error.free) ? "no free provider that doesn't keep prompts was available" : describeComposeError(error.free);
-    return `${describeComposeError(error.preset)}, and no free model could write it either: ${free}`;
+    const free = isPolicyError(error.free) ? 'no provider of the free models was available' : describeComposeError(error.free);
+    return `${describeComposeError(error.preset)}, and the free models couldn't write it either, even from providers that may keep prompts: ${free}`;
   }
   if (isDailyLimit(error)) return "today's free OpenRouter requests are used up. They come back at midnight UTC";
   if (isMissingPreset(error)) return `OpenRouter has no preset named "${PRESET}" for this key. Create it at openrouter.ai/settings/presets, as SETUP.md describes`;
@@ -509,21 +510,6 @@ export function describeComposeError(error: unknown): string {
 }
 
 export const GREETING: Record<Kind, string> = { morning: 'Good morning', afternoon: 'Good afternoon', evening: 'Good evening', night: 'Good night' };
-
-/** No AI: the same layout, with no judgment about what matters. Sources summarize what was read. */
-export function renderDigest(input: BriefInput, reason: string): string {
-  // The wish is the goal. Outcome, obstacle and plan belong to it, so only the wish gets a line.
-  const goals = input.goals.split('\n').map((g) => g.trim()).filter((g) => /^Wish:/i.test(g)).map((g) => `- ⚪ ${g.replace(/^Wish:\s*/i, '')}`);
-  const updates = input.updates.map((u) => `- ${u.at}: ${u.text}`);
-  return [
-    `# ${GREETING[input.kind]}`,
-    `> Unranked digest: ${reason}. Ranking, left-out items and goal status need an AI model, so they are left out rather than guessed.`,
-    `### Signals\n${input.previousNote ? `From your last brief: ${input.previousNote}\n\n` : ''}${Object.values(input.facts).some((items) => items.length) ? 'Nothing is marked as a signal, because nothing was ranked. Sources below sum up what was read.' : 'Nothing was found in your tools.'}`,
-    `### Goal Progress\n${goals.join('\n') || "No WOOP this week. Set one in the Goals tab."}${updates.length ? `\n\n**Your updates:**\n${updates.join('\n')}` : ''}`,
-    `### Sources\n${SOURCES_MARKER}`,
-    `### Note for Next Brief\n${input.previousNote ?? 'Nothing to carry over.'}`,
-  ].join('\n\n');
-}
 
 export const STATUS_LABEL: Record<SourceReport['status'], string> = {
   live: 'Pulled today',
@@ -546,13 +532,13 @@ export function renderSources(sources: SourceReport[]): string {
 
 const SMALL_TIMEOUT_MS = 45_000;
 
-/** Room a free model gets for a short answer, since it may think first. */
+/** Room for a short answer, since a free model may think first. */
 const SMALL_FREE_TOKENS = 2_000;
 
 /**
  * One short request to the os-chat preset, retried once if OpenRouter was busy. `parse` returns
- * null when the answer has nothing usable. If the preset can't answer, a free model gets one go
- * through OpenRouter's free router. Used by the WOOP helpers.
+ * null when the answer has nothing usable. If the preset can't answer, the free models get one more
+ * go from providers that may keep prompts. Used by the WOOP helpers.
  */
 export async function askSmall<T>(
   config: Pick<AiConfig, 'apiKey' | 'onRoute'>,
@@ -572,7 +558,7 @@ export async function askSmall<T>(
   const report = (route: Omit<AiRoute, 'task'>) => config.onRoute?.({ ...route, task: 'woop' });
   let presetError: unknown;
   try {
-    const { parsed, model } = await attempt({});
+    const { parsed, model } = await attempt({ maxTokens: Math.max(prompt.maxTokens, SMALL_FREE_TOKENS) });
     report({ via: isMainModel(model) ? 'preset' : 'backup', model });
     return parsed;
   } catch (error) {
@@ -583,7 +569,7 @@ export async function askSmall<T>(
     presetError = error;
   }
   try {
-    const { parsed, model } = await attempt({ ...FREE_REQUEST, maxTokens: Math.max(prompt.maxTokens, SMALL_FREE_TOKENS) });
+    const { parsed, model } = await attempt({ ...LOGGING_REQUEST, maxTokens: Math.max(prompt.maxTokens, SMALL_FREE_TOKENS) });
     report({ via: 'free', model });
     return parsed;
   } catch (error) {

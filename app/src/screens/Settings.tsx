@@ -3,7 +3,7 @@ import { Linking, Pressable, Text, View } from 'react-native';
 import { composioState, modelState, routerHealth, type RouterHealth, type RouterStatus } from '../settingsSummary';
 import { COMPOSIO_URL, type Api, type Status } from '../api';
 import { ToolList } from '../ToolList';
-import { FREE_ROUTER, PRESET_MODEL, PRESET_MODELS, PRESET_PROVIDER } from '../core/models';
+import { FREE_ROUTER, PRESET_MODEL, PRESET_MODELS } from '../core/models';
 import { DEFAULT_ENERGY_PEAK, ENERGY_PEAK_LABEL, ENERGY_PEAK_PROFILE, ENERGY_PEAKS, type EnergyPeak } from '../core/compose';
 import { Button, Card, Chip, ErrorNote, Field, message, Screen, Section, Title, useColors, F } from '../ui';
 import { DEFAULT_VOICE_SETTINGS, type VoiceSettings } from '../core/os';
@@ -143,8 +143,8 @@ function ModelSection({ api, status, onChanged }: { api: Api; status: Status; on
       <View style={{ borderWidth: 1, borderColor: c.line, borderRadius: 10, backgroundColor: c.card }}>
         <InfoRow first label="Router" value={PRESET_MODEL} mono />
         <InfoRow label="Models" value={PRESET_MODELS.map(short).join(' → ')} mono />
-        <InfoRow label="Rules" value={`cheapest provider · no prompt logging · max $${PRESET_PROVIDER.max_price.prompt.toFixed(2)} in / $${PRESET_PROVIDER.max_price.completion.toFixed(2)} out per M`} />
-        <InfoRow label="Fallback" value={`${FREE_ROUTER} · no prompt logging`} mono />
+        <InfoRow label="Rules" value="free models only · no prompt logging" />
+        <InfoRow label="Last resort" value={`same models, then ${FREE_ROUTER} · may keep prompts`} />
       </View>
       {status.openrouter ? (
         <View style={{ borderWidth: 1, borderColor: c.line, borderRadius: 10, backgroundColor: c.card }}>

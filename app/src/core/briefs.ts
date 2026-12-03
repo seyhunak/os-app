@@ -1,9 +1,12 @@
 import { toolkitBySlug } from './collectors';
 import { weekStartOf, woopForBrief } from './woop';
 import { RateLimitError, type ComposioGateway, type ConnectedAccount } from './composio';
-import { compactNote, DEFAULT_ENERGY_PEAK, isEnergyPeak, describeComposeError, extractNote, extractSourceSummaries, renderDigest, renderSources, SOURCES_MARKER, STATUS_LABEL, type Composer, type OnProgress } from './compose';
+import { compactNote, DEFAULT_ENERGY_PEAK, isEnergyPeak, describeComposeError, extractNote, extractSourceSummaries, renderSources, SOURCES_MARKER, STATUS_LABEL, type Composer, type OnProgress } from './compose';
 import { neverPulls, type Brief, type Kind, type SourceReport, type Store } from './db';
 import { redact, redactDeep } from './redact';
+
+/** Why no brief can be written yet. Every brief is ranked, and ranking needs OpenRouter. */
+export const NO_KEY_MESSAGE = 'Add your OpenRouter key in Settings, under Model, to write a brief. Every brief is ranked by an AI model.';
 
 export interface BriefDeps {
   store: Store;
@@ -130,36 +133,33 @@ export class BriefService {
       sources,
     };
 
-    let body: string;
-    let generator: Brief['generator'] = 'digest';
+    // Every brief is ranked by an AI model. When none can write it, no brief is written and the
+    // error says why, rather than a digest that leaves out the judgment a brief is for.
     const read = sources.reduce((n, s) => n + (facts[s.toolkit]?.length ?? 0), 0);
-    const unranked = (error: unknown) => {
-      progress({ key: 'digest', text: `Couldn't rank: ${describeComposeError(error)}. Writing an unranked digest instead`, state: 'warn' });
-      return renderDigest(input, `${describeComposeError(error)}, so this brief was not ranked`);
+    const cannotRank = (error: unknown): never => {
+      const why = describeComposeError(error);
+      progress({ key: 'rank', text: `Couldn't rank: ${why}. No brief was written`, state: 'warn' });
+      throw new Error(`No brief was written: ${why}.`);
     };
-    // Whatever goes wrong with the AI, a brief is still written: an unranked digest of what was read.
-    let composer: Composer | null = null;
-    let setupError: unknown = null;
+    let composer: Composer | null;
     try {
       composer = this.deps.composer();
     } catch (error) {
-      setupError = error;
+      return cannotRank(error);
     }
-    if (setupError) {
-      body = unranked(setupError);
-    } else if (composer) {
-      progress({ key: 'weigh', text: `Handing ${plural(read, 'item')} and your goals to the AI, with secrets already stripped out`, state: 'done' });
-      try {
-        body = await composer(input, progress);
-        if (!body?.trim()) throw new Error('the AI model returned an empty brief');
-        generator = 'ai';
-      } catch (error) {
-        body = unranked(error);
-      }
-    } else {
-      progress({ key: 'digest', text: 'No OpenRouter key, so writing an unranked digest of what was read', state: 'skip' });
-      body = renderDigest(input, 'no OpenRouter key is set');
+    if (!composer) {
+      progress({ key: 'rank', text: 'No OpenRouter key, so the brief could not be ranked', state: 'warn' });
+      throw new Error(NO_KEY_MESSAGE);
     }
+    progress({ key: 'weigh', text: `Handing ${plural(read, 'item')} and your goals to the AI, with secrets already stripped out`, state: 'done' });
+    let body: string;
+    try {
+      body = await composer(input, progress);
+      if (!body?.trim()) throw new Error('the AI model returned an empty brief');
+    } catch (error) {
+      return cannotRank(error);
+    }
+    const generator: Brief['generator'] = 'ai';
     progress({ key: 'finish', text: 'Removing secrets and laying out the brief', state: 'running' });
 
     const { body: rest, summaries } = extractSourceSummaries(body);

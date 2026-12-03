@@ -54,19 +54,20 @@ describe('askSmall', () => {
     const out = await askSmall({ apiKey: 'k' }, { system: 's', user: 'u', maxTokens: 300, empty: 'nothing' }, (t) => t || null, { sleep: async () => undefined });
     assert.equal(out, 'ok');
     assert.deepEqual(bodies.map((b) => b.model), ['@preset/os-chat', '@preset/os-chat']);
-    assert.equal(bodies[0]!.max_tokens, 300);
+    // Room for a free model that thinks first.
+    assert.equal(bodies[0]!.max_tokens, 2000);
   });
 
-  it('asks a free model through the free router when the preset is out of credit', async () => {
+  it('asks the free models from providers that may keep prompts when none that keeps nothing can', async () => {
     const bodies: Array<Record<string, unknown>> = [];
     mock.method(globalThis, 'fetch', async (_url: unknown, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body));
       bodies.push(body);
-      return body.model === '@preset/os-chat' ? json({ error: { code: 402, message: 'needs credits' } }, 402) : json({ choices: [{ message: { content: 'free ok' } }] });
+      return body.provider ? json({ choices: [{ message: { content: 'free ok' } }] }) : json({ error: { code: 404, message: 'No endpoints found matching your data policy' } }, 404);
     });
     const out = await askSmall({ apiKey: 'k' }, { system: 's', user: 'u', maxTokens: 250, empty: 'nothing' }, (t) => t || null);
     assert.equal(out, 'free ok');
-    assert.deepEqual(bodies.map((b) => [b.model, b.max_tokens, b.provider]), [['@preset/os-chat', 250, undefined], ['openrouter/free', 2000, { data_collection: 'deny' }]]);
+    assert.deepEqual(bodies.map((b) => [b.model, b.max_tokens, b.provider]), [['@preset/os-chat', 2000, undefined], ['@preset/os-chat', 2000, { data_collection: 'allow', allow_fallbacks: true }]]);
   });
 
   it('gives up with the empty message when the answer has nothing usable', async () => {

@@ -37,7 +37,7 @@ Its **Goals** tab adds [WOOP](#goals-woop), a research-backed way to turn one we
 
 1. **Authorize Composio.** The app opens Composio in your browser, and you paste your API key once. Composio has no sign-in that can hand a key to an app. It handles sign-in to your tools, so OS never sees those passwords.
 2. **Choose your tools.** 23 tools in 8 categories, from Gmail and Google Calendar to Jira, Salesforce and Hacker News (see [What gets read](#what-gets-read-and-where-it-goes)). Only the tools you select are read; the rest are skipped, even if they're connected in Composio.
-3. **Get a brief.** An AI model picks the 3 things to do first, scores each item against this week's goal, set in the Goals tab, and drops the noise. Without a key, you get a plain summary of what was read, with no focus, scores or noise.
+3. **Get a brief.** An AI model picks the 3 things to do first, scores each item against this week's goal, set in the Goals tab, and drops the noise. It needs an OpenRouter key; the models it uses are free.
 4. **Set your goal.** In the Goals tab, write this week's WOOP: a wish, its best outcome, the obstacle inside you, and an if-then plan. Every brief ranks against it.
 5. **Choose a schedule.** Pick morning, afternoon, evening or night briefs, the time and the days. At that time the phone reminds you, and the brief is written when you open it.
 
@@ -110,7 +110,7 @@ How it all works, including the scoring, is in [docs/woop.md](docs/woop.md).
 - **Energy:** when you're sharpest, which shapes the day plan. Early bird (sharpest 06:00–10:00), Standard (09:00–12:00, the default) or Night owl (16:00–22:00, slow mornings). It's saved as soon as you pick it, and collapses to its name.
 - **Tools:** collapses to how many tools you've selected, and starts open when none are. Tap it to expand. Inside, tools are grouped by category, with the categories and the tools in each listed A to Z. Each category shows how many of its tools you've selected, such as "code 2/5". Tick a tool to use it, and connect it through Composio if it isn't connected yet.
 - **Keys:** your Composio API key, kept in the phone's Keychain or Keystore. Once set, the section collapses to "Composio connected".
-- **Model:** your OpenRouter key, also kept in the Keychain or Keystore, and the router every AI call goes through: the `os-chat` preset with its models and rules, and the `openrouter/free` fallback. Under it is a short status: a health line, where the next request goes (the preset's main model while there's credit, else the free router), which model answered last and how, and the credit left, read from OpenRouter's `/credits`. Tap **check** to read it again. Once the key is set, the section collapses to the preset's name. See [Choosing an AI model](#choosing-an-ai-model).
+- **Model:** your OpenRouter key, also kept in the Keychain or Keystore, and the router every AI call goes through: the `os-chat` preset with its free models and rules, and the last resort that may keep prompts. Under it is a short status: a health line, where the next request goes, which model answered last and how, and the credit left, read from OpenRouter's `/credits`. Tap **check** to read it again. Once the key is set, the section collapses to the preset's name. See [Choosing an AI model](#choosing-an-ai-model).
 - **Voice:** the language you speak, the speech model that hears it, and who reads briefs aloud. See [Voice](#voice). Collapses to the language and model, such as "Detect · Base".
 - **Your data:** what the app stores, and the button that erases it. See [Your data](#your-data).
 
@@ -233,13 +233,15 @@ Each schedule has a kind (morning, afternoon, evening or night), a time and the 
 
 OS uses [OpenRouter](https://openrouter.ai) only. Ollama was removed, since its cloud models are no longer free and a local model is too slow for a brief on most machines.
 
-Every AI call, the brief and the WOOP suggestions alike, goes to one OpenRouter [preset](https://openrouter.ai/docs/features/presets) named `os-chat`. The request names `@preset/os-chat` as its model and sends only the messages and `max_tokens`; the preset holds the models and the provider rules, so you can change them on OpenRouter without rebuilding the app.
+Every AI call, the brief and the WOOP suggestions alike, goes to one OpenRouter [preset](https://openrouter.ai/docs/features/presets) named `os-chat`, and uses only free models. The request names `@preset/os-chat` as its model and lists the free models in `models`. OpenRouter merges a request with its preset field by field, so the request's list replaces the preset's while the preset's provider rules still apply.
 
 | | Model |
 |---|---|
-| Main | `qwen/qwen3-30b-a3b-instruct-2507` |
-| Backup 1 | `mistralai/mistral-small-24b-instruct-2501` |
-| Backup 2 | `google/gemma-3-12b-it` |
+| Main | `google/gemma-4-31b-it:free` |
+| Backup 1 | `nvidia/nemotron-3-ultra-550b-a55b:free` |
+| Backup 2 | `nvidia/nemotron-3.5-super-vl:free` |
+
+They were picked from every free model on [openrouter.ai/models?q=free](https://openrouter.ai/models?q=free); [docs/free-models.md](docs/free-models.md) lists them all and says why.
 
 The preset's provider rules:
 
@@ -253,26 +255,25 @@ The preset's provider rules:
 }
 ```
 
-- **The main model first, then the backups.** `partition: "model"` (OpenRouter's default, saved as `null` and shown as **Fallback** under "How to route between models") always tries Qwen first, and moves to the next model only when no provider of it can answer. `partition: "none"` would rank every provider of every model by price together, so the cheapest model, Gemma, would usually answer instead.
-- **The cheapest provider of each model.** `sort.by: "price"` orders each model's providers by price.
+- **The main model first, then the backups.** `partition: "model"` (OpenRouter's default, saved as `null` and shown as **Fallback** under "How to route between models") tries the main model first, and moves to the next only when no provider of it can answer.
 - **No prompt logging.** `data_collection: "deny"` keeps tool data, which can include email, away from providers that keep or train on prompts.
-- **A price cap.** At most $0.20 per million prompt tokens and $0.60 per million completion tokens. A provider that costs more is skipped.
 - **Every parameter supported.** `require_parameters` skips a provider that would ignore `max_tokens`.
 
-Set it up once at [openrouter.ai/settings/presets](https://openrouter.ai/settings/presets), as [SETUP.md](SETUP.md#openrouter-preset) describes. Then go to **Settings → Model** and paste your OpenRouter key. Settings lists the preset's models. The code is in [app/src/core/models.ts](app/src/core/models.ts) and [app/src/core/compose.ts](app/src/core/compose.ts).
+Set it up once at [openrouter.ai/settings/presets](https://openrouter.ai/settings/presets), as [SETUP.md](SETUP.md#openrouter-preset) describes. Then go to **Settings → Model** and paste your OpenRouter key. The code is in [app/src/core/models.ts](app/src/core/models.ts) and [app/src/core/compose.ts](app/src/core/compose.ts).
 
 How a brief is written:
 
-1. **Checks your key** (`GET /key`). A rejected or unreachable key stops here.
-2. **Sends the brief to the preset**, with 5,000 tokens for the answer. OpenRouter tries the main model, then the backups.
-3. **One more go when OpenRouter was only busy.** A 429, 502 or 503 waits 3 seconds and asks once more. Anything else isn't retried.
-4. **You can see who wrote it.** A brief written by a backup says so under its title, such as "Written by mistralai/mistral-small-24b-instruct-2501, a backup in the os-chat preset, because qwen3-30b-a3b-instruct-2507 couldn't write it."
-5. **A free model when the preset can't.** If the preset fails for a reason another model could get past, such as no credit on the key, a missing preset, no provider that meets its rules, busy providers, a timeout, or an answer that's cut off or empty, the brief goes once to OpenRouter's free router (`model: "openrouter/free"`). It picks whatever free model is up, with `provider: {data_collection: "deny"}`, so only providers that don't keep prompts are used, and `reasoning: {exclude: true}` with 16,000 tokens, since free models often think first. A brief written this way says so under its title, such as "Written by meta-llama/llama-3.3-70b-instruct:free, a free model from OpenRouter's free router, because the os-chat preset needs credit on your OpenRouter key." A rejected key or a prompt-injection block stops at once instead, since any model would fail the same way.
-6. **An unranked digest is the last resort.** You get one if the key is rejected, OpenRouter can't be reached, or both the preset and the free router fail. The reason is at the top, with both causes when both failed.
+1. **Needs a key.** Without an OpenRouter key no brief is written, and the app says to add one. Every brief is ranked by an AI model; OS never writes an unranked list.
+2. **Checks your key** (`GET /key`). A rejected or unreachable key stops here.
+3. **Sends the brief to the preset** with the free models and 16,000 tokens for the answer, with `reasoning: {exclude: true}`, since free models often think first.
+4. **One more go when OpenRouter was only busy.** A 429, 502 or 503 waits 3 seconds and asks once more.
+5. **You can see who wrote it.** A brief written by a backup says so under its title, such as "Written by nvidia/nemotron-3-ultra-550b-a55b:free, a backup in the os-chat preset, because gemma-4-31b-it:free couldn't write it."
+6. **The last resort may keep prompts.** If no provider that doesn't keep prompts could answer, the brief goes once more to the same models and then `openrouter/free`, this time with `provider: {data_collection: "allow"}`. A brief written this way says so under its title: "Written by … through a provider that may keep prompts, because the os-chat preset …". A rejected key or a prompt-injection block stops at once instead, since any model would fail the same way.
+7. **Otherwise no brief.** If that fails too, the brief isn't written, and the progress sheet says why.
 
-The preset's models cost money, so the key needs credit. A brief is roughly 10,000 to 20,000 tokens in and up to 5,000 out, which at the price cap is under a cent. Without credit, briefs come from free models, which are slower, less steady and limited to 50 requests a day on an account that has never bought credits. Free providers that don't keep prompts aren't always available, so a free brief isn't guaranteed.
+The models are free, so the key needs no credit. Free models are limited to 50 requests a day on an account that has never bought credits, and 1,000 a day once it has bought $10 or more.
 
-The WOOP suggestions work the same way: the preset first, then one go through the free router.
+The WOOP suggestions work the same way: the preset first, then the last resort.
 
 ## Offline
 

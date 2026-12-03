@@ -21,24 +21,25 @@ describe('router health', () => {
     ({ via, model, task: 'brief' as const, at: new Date(NOW.getTime() - minutesAgo * 60_000).toISOString(), ...(reason ? { reason } : {}) });
   const base = { lastRoute: null, credit: 4.5, creditError: null, keyRejected: false };
 
-  it('is healthy with credit and the main model answering, and the next request goes to the preset', () => {
-    assert.deepEqual(routerHealth({ ...base, lastRoute: route('preset', 'qwen/qwen3-30b-a3b-instruct-2507', 5) }, NOW), {
+  it('is healthy with the main model answering, and the next request goes to the preset', () => {
+    assert.deepEqual(routerHealth({ ...base, lastRoute: route('preset', 'google/gemma-4-31b-it-20260402:free', 5) }, NOW), {
       level: 'ok', label: 'Healthy',
-      next: 'os-chat preset · qwen3-30b-a3b-instruct-2507',
-      last: 'qwen3-30b-a3b-instruct-2507 · main model · 5 min ago',
+      next: 'os-chat preset · gemma-4-31b-it:free',
+      last: 'gemma-4-31b-it-20260402:free · main model · 5 min ago',
       credit: '$4.50',
     });
     assert.equal(routerHealth(base, NOW).last, 'Not used yet');
   });
 
-  it('warns with no credit, and the next request goes to the free router', () => {
-    const h = routerHealth({ ...base, credit: 0.004, lastRoute: route('free', 'meta-llama/llama-3.3-70b-instruct:free', 120) }, NOW);
-    assert.deepEqual([h.level, h.label, h.next, h.last, h.credit], ['warn', 'No credit: using free models', 'Free router · no credit for the preset', 'llama-3.3-70b-instruct:free · free router · 2 h ago', '$0.00']);
+  it('stays on the preset without credit, since the models are free', () => {
+    const h = routerHealth({ ...base, credit: 0, lastRoute: route('preset', 'google/gemma-4-31b-it:free', 120) }, NOW);
+    assert.deepEqual([h.level, h.label, h.next, h.credit], ['ok', 'Healthy', 'os-chat preset · gemma-4-31b-it:free', '$0.00']);
   });
 
-  it('warns when a backup or a free model answered last, even with credit', () => {
-    assert.equal(routerHealth({ ...base, lastRoute: route('backup', 'google/gemma-3-12b-it', 1) }, NOW).label, 'Main model was unavailable last time');
-    assert.equal(routerHealth({ ...base, lastRoute: route('free', 'acme/x:free', 1) }, NOW).label, 'Last answer came from a free model');
+  it('warns when a backup or the last resort answered last', () => {
+    assert.equal(routerHealth({ ...base, lastRoute: route('backup', 'nvidia/nemotron-3-ultra-550b-a55b:free', 1) }, NOW).label, 'Main model was unavailable last time');
+    const resort = routerHealth({ ...base, lastRoute: route('free', 'acme/x:free', 1) }, NOW);
+    assert.deepEqual([resort.label, resort.last], ['Last answer came from a provider that may keep prompts', 'x:free · may keep prompts · 1 min ago']);
   });
 
   it('is down when the key is rejected or the last request failed, with the reason', () => {
@@ -50,6 +51,6 @@ describe('router health', () => {
 
   it("is unknown when credit can't be checked and nothing else is known", () => {
     const h = routerHealth({ ...base, credit: null, creditError: "OpenRouter couldn't be reached" }, NOW);
-    assert.deepEqual([h.level, h.label, h.next], ['unknown', "Couldn't check OpenRouter", 'os-chat preset, or the free router without credit']);
+    assert.deepEqual([h.level, h.label, h.next], ['unknown', "Couldn't check OpenRouter", 'os-chat preset · gemma-4-31b-it:free']);
   });
 });
