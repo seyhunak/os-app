@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import type { LocalModel } from '../src/core/compose';
 import { Store, type Secrets, type Sql } from '../src/core/db';
 
 /** The store on node:sqlite in memory, the same SQL the phone runs on expo-sqlite. */
@@ -22,3 +23,9 @@ export function memorySecrets(): Secrets & { map: Map<string, string> } {
 }
 
 export const memoryStore = () => new Store(memorySql(), memorySecrets());
+
+/** Stands in for the model on the phone, answering every prompt with `reply` and keeping the prompts. */
+export function stubModel(reply = 'ok'): LocalModel & { prompts: string[] } {
+  const prompts: string[] = [];
+  return { prompts, complete: async ({ prompt }) => { prompts.push(prompt); return { text: reply, finish: 'stop' }; } };
+}

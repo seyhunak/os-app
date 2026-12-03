@@ -128,7 +128,7 @@ function Masthead({ brief, greeting, wide }: { brief: Brief; greeting: string; w
       <Text style={{ ...meta, color: c.ink2, fontFamily: F.sansMedium }}>{`${edition(brief.kind)}, ${longDate(brief.createdAt)}`}</Text>
       <Text style={meta}>
         <Text style={{ color: c.cool, fontFamily: F.mono }}>{clock(brief.createdAt)}</Text>
-        {`  Written ${how}. ${brief.generator === 'ai' ? 'Ranked by AI against your goals.' : 'Unranked digest.'}`}
+        {`  Written ${how}. ${brief.generator === 'ai' ? 'Ranked on this phone against your goals.' : 'Unranked digest.'}`}
       </Text>
     </View>
   );
@@ -377,7 +377,7 @@ function FrontPage({ api, brief, wide, ledger }: { api: Api; brief: Brief; wide:
     return (
       <View style={{ gap: 20 }}>
         <Masthead brief={brief} greeting={greeting} wide={wide} />
-        <ListenButton key={brief.id} api={api} markdown={brief.markdown} />
+        <ListenButton key={brief.id} markdown={brief.markdown} />
         <Markdown source={brief.markdown} />
       </View>
     );
@@ -393,7 +393,7 @@ function FrontPage({ api, brief, wide, ledger }: { api: Api; brief: Brief; wide:
       {/* Section one: the brief. */}
       <View style={{ gap: 32 }}>
         <Masthead brief={brief} greeting={greeting} wide={wide} />
-        <ListenButton key={brief.id} api={api} markdown={brief.markdown} />
+        <ListenButton key={brief.id} markdown={brief.markdown} />
         {parsed.notice ? <Text style={{ color: c.muted, fontFamily: F.text, fontSize: 15, lineHeight: 22 }}>{parsed.notice}</Text> : null}
         {parsed.focusItems.length || parsed.focus ? <Focus items={parsed.focusItems} text={parsed.focus} wide={wide} /> : null}
         {parsed.plan.length ? <DayPlan blocks={parsed.plan} createdAt={brief.createdAt} /> : null}

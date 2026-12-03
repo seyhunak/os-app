@@ -9,7 +9,7 @@
 
 A short daily brief from your own tools: what matters, what to drop, and what to do next.
 
-OS reads your email, calendar and work tools through [Composio](https://composio.dev), uses an AI model through an [OpenRouter](https://openrouter.ai) preset, `os-chat`, to rank what it finds against your goals, and writes a brief on a schedule you choose. It runs entirely on your iPhone or Android phone. There's no server to run, and no Mac or VPN to keep on.
+OS reads your email, calendar and work tools through [Composio](https://composio.dev), ranks what it finds against your goals with an AI model that runs on the phone itself, Gemma 3 4B, and writes a brief on a schedule you choose. It runs entirely on your iPhone or Android phone. There's no server to run, no Mac or VPN to keep on, and no AI service to pay for.
 
 **Fewer things. Better choices. More execution. Clear evidence.**
 
@@ -21,23 +21,26 @@ Its **Goals** tab adds [WOOP](#goals-woop), a research-backed way to turn one we
  Your phone (iPhone or Android)
 ┌──────────────────────────────────────────┐
 │ Expo app (app/)                          │
-│ - Keychain / Keystore: your two API keys │      ┌──────────────────────────┐
+│ - Keychain / Keystore: your Composio key │      ┌──────────────────────────┐
 │ - SQLite: briefs, ledger, goals, WOOPs,  │ ───▶ │ Composio: your tools,    │
 │   schedules, 7-day pull cache            │ HTTPS│ read-only                │
 │ - local reminders: briefs and WOOP plans │      ├──────────────────────────┤
-│ - brief rules, collectors, ranking       │ ───▶ │ OpenRouter: the brief    │
+│ - brief rules, collectors, ranking       │ ───▶ │ One-time downloads:      │
+│ - Gemma 3 4B (llama.rn): writes briefs   │ once │ Gemma (Ollama registry), │
+│ - Phonon: reads briefs aloud (iOS)       │      │ Phonon (GitHub)          │
 └──────────────────────────────────────────┘      └──────────────────────────┘
 ```
 
-- **Everything is on the phone.** The app holds your keys in the system keychain and keeps its data in SQLite on the device. Its core (`app/src/core/`) reads your tools, writes briefs and keeps the once-a-day budget.
-- **Two services, both over HTTPS.** The phone calls Composio's REST API to read your tools and OpenRouter to write the brief. Nothing else is contacted.
+- **Everything is on the phone.** The app holds your Composio key in the system keychain and keeps its data in SQLite on the device. Its core (`app/src/core/`) reads your tools, writes briefs and keeps the once-a-day budget.
+- **The AI runs on the phone too.** Briefs and WOOP suggestions are written by Gemma 3 4B, running on the phone's GPU. Nothing you read or write goes to an AI service. See [The AI model](#the-ai-model).
+- **One service, over HTTPS.** The phone calls Composio's REST API to read your tools. The only other connections are the one-time model downloads: Gemma from Ollama's registry, and the Phonon voice from GitHub.
 - **Schedules use reminders.** A phone can't run a job at an exact time, so at each scheduled time you get a notification, and the brief is written when you open it or the app. See [Schedules](#schedules).
 
 ## How it works
 
 1. **Authorize Composio.** The app opens Composio in your browser, and you paste your API key once. Composio has no sign-in that can hand a key to an app. It handles sign-in to your tools, so OS never sees those passwords.
 2. **Choose your tools.** 23 tools in 8 categories, from Gmail and Google Calendar to Jira, Salesforce and Hacker News (see [What gets read](#what-gets-read-and-where-it-goes)). Only the tools you select are read; the rest are skipped, even if they're connected in Composio.
-3. **Get a brief.** An AI model picks the 3 things to do first, scores each item against this week's goal, set in the Goals tab, and drops the noise. It needs an OpenRouter key; the models it uses are free.
+3. **Get a brief.** An AI model picks the 3 things to do first, scores each item against this week's goal, set in the Goals tab, and drops the noise. The model runs on your phone, so download it once in Settings → Model or at the end of onboarding (2.5 GB).
 4. **Set your goal.** In the Goals tab, write this week's WOOP: a wish, its best outcome, the obstacle inside you, and an if-then plan. Every brief ranks against it.
 5. **Choose a schedule.** Pick morning, afternoon, evening or night briefs, the time and the days. At that time the phone reminds you, and the brief is written when you open it.
 
@@ -93,7 +96,7 @@ The flow is always dark, one field per screen, and a clock counts up to five min
 - **Streaks.** Weeks in a row with a WOOP, your best run, and days in a row with a check-in.
 - **Weekly review.** From Friday, mark the week achieved, partly or missed. Past weeks show how often their plan held, next to your top obstacle and best plan.
 
-With an OpenRouter key, AI helps at two steps. Without one, the same suggestions come from your own history, worked out on the phone:
+Once the model is on the phone, it helps at two steps. Without it, the same suggestions come from your own history, worked out in code:
 
 - **Smart obstacle prediction.** Ranks the obstacles that showed up most in past weeks, recent ones first, and the ones your recent updates mention.
 - **Plan optimization.** Suggests stronger if-then actions, ranked by how often past plans were used when their obstacle showed up.
@@ -110,24 +113,21 @@ How it all works, including the scoring, is in [docs/woop.md](docs/woop.md).
 - **Energy:** when you're sharpest, which shapes the day plan. Early bird (sharpest 06:00–10:00), Standard (09:00–12:00, the default) or Night owl (16:00–22:00, slow mornings). It's saved as soon as you pick it, and collapses to its name.
 - **Tools:** collapses to how many tools you've selected, and starts open when none are. Tap it to expand. Inside, tools are grouped by category, with the categories and the tools in each listed A to Z. Each category shows how many of its tools you've selected, such as "code 2/5". Tick a tool to use it, and connect it through Composio if it isn't connected yet.
 - **Keys:** your Composio API key, kept in the phone's Keychain or Keystore. Once set, the section collapses to "Composio connected".
-- **Model:** your OpenRouter key, also kept in the Keychain or Keystore, and the router every AI call goes through: the `os-chat` preset with its free models and rules, and the last resort that may keep prompts. Under it is a short status: a health line, where the next request goes, which model answered last and how, and the credit left, read from OpenRouter's `/credits`. Tap **check** to read it again. Once the key is set, the section collapses to the preset's name. See [Choosing an AI model](#choosing-an-ai-model).
-- **Voice:** the language you speak, the speech model that hears it, and who reads briefs aloud. See [Voice](#voice). Collapses to the language and model, such as "Detect · Base".
+- **Model:** downloads Gemma 3 4B, the model that writes your briefs, and shows its progress. You can remove it here too. Until it's on the phone the section starts open; then it collapses to "Gemma 3 4B · on this phone". See [The AI model](#the-ai-model).
+- **Voice:** downloads Phonon, the voice that reads briefs aloud, and picks one of its 13 voices. See [Voice](#voice). Collapses to the voice, such as "Phonon · Phonon".
 - **Your data:** what the app stores, and the button that erases it. See [Your data](#your-data).
 
 ## Voice
 
-**Dictation, on the phone.** A **dictate** button sits under the update box, each WOOP step and the weekly review note. Tap it, speak, and tap again (it stops by itself after two minutes). [Whisper](https://github.com/ggml-org/whisper.cpp), through [whisper.rn](https://github.com/mybigday/whisper.rn), turns what you said into text on the phone and adds it to the field, so your voice is never sent anywhere. Whisper's markers for silence and noise, such as `[BLANK_AUDIO]`, are dropped.
+**Reading a brief aloud, on the phone.** A **listen** button sits under each brief's date. Tap it and Gradium's [Phonon](https://github.com/gradium-ai/xn-ptts) 31m (Apache 2.0) reads the brief, without its markdown, links, emoji and scores, through the app's native module. Nothing is sent anywhere.
 
-- **Language.** Pick the language you speak in **Settings → Voice**, from 21 languages, or leave it on **Detect** and Whisper works it out. Picking yours is quicker and more accurate.
-- **Model.** Three multilingual Whisper models, 5-bit quantized, download once from whisper.cpp's Hugging Face repo into the app's documents: **Tiny** (32 MB, fastest), **Base** (60 MB, the default) and **Small** (190 MB, most accurate, best for languages other than English). A download lands in a `.part` file and is used only once every byte is there. Remove a model in the same place. English-only models are left out so every language works.
-- The mic records 16 kHz mono through expo-audio's PCM stream; if the phone delivers another rate it's converted first.
+- **Download once.** Phonon is a 94 MB download in **Settings → Voice**, from the xn-ptts v0.8.0 release on GitHub. Remove it in the same place.
+- **Pick a voice.** Choose one of 13 everyday voices in **Settings → Voice**.
+- **English only.** Phonon reads English, and needs iOS 18 or newer.
+- **No fallback voice.** If Phonon isn't downloaded, the listen button says to download it.
+- **iOS only.** Android has no read-aloud for now. Briefs still work there.
 
-**Reading a brief aloud.** A **listen** button sits under each brief's date. With **Free AI voice** chosen (the default), OS sends the brief, without its markdown, links, emoji and scores and capped at 4,000 characters, to OpenRouter's `/audio/speech` and plays the MP3 that comes back:
-
-1. **Fish Audio S3 Pro** (`fish-audio/s3-pro:free`), the best of OpenRouter's free text-to-speech models: the newest and most natural, it reads many languages without being told which, returns MP3 and needs no voice name.
-2. **Fish Audio S2.1 Pro Free** (`fish-audio/s2.1-pro-free:free`), if the first is busy or unavailable.
-
-HeyGen Voice Turbo, the other free model, is left out: it returns raw PCM only, and its voices are English. Each request carries `provider: {data_collection: "deny"}`, like every other AI call, so only providers that don't keep what they're sent read it. If there's no OpenRouter key or neither model answers, the phone's own voice reads it instead, in the language set above, and a note says why. Choose **This phone's voice** to always read offline and send nothing. While a free model reads, the model's id shows under the button.
+There's no dictation. Type your updates and WOOP steps, or use your keyboard's own dictation.
 
 ## Design
 
@@ -140,7 +140,7 @@ The app uses Hallmark's [Lumen](https://www.usehallmark.com/themes/lumen/) theme
 
 ## Quick start
 
-You need Node 22.13 or newer, Xcode for iOS or Android Studio for Android, and a [Composio API key](https://composio.dev). An [OpenRouter API key](https://openrouter.ai/keys) is optional.
+You need Node 22.13 or newer, Xcode for iOS or Android Studio for Android, and a [Composio API key](https://composio.dev). The phone needs about 3 GB free for the model.
 
 ```bash
 git clone https://github.com/seyhunak/os-app.git
@@ -149,11 +149,11 @@ npm run setup
 npm run ios
 ```
 
-Use `npm run android` for Android. The app walks you through pasting your Composio key, choosing tools and writing your first brief. [SETUP.md](SETUP.md) covers building onto your own phone.
+Use `npm run android` for Android. The app walks you through pasting your Composio key, choosing tools, downloading the model and writing your first brief. [SETUP.md](SETUP.md) covers building onto your own phone.
 
 ### Coming from the Mac server
 
-Earlier versions ran a server on your Mac, reached over Tailscale. The app no longer needs either. On first launch after updating, it moves what it had saved from your server into its own store: your last 30 briefs, your updates, goals, tools, model, schedules and the OpenRouter key. Anything still waiting to sync is brought along too. Then:
+Earlier versions ran a server on your Mac, reached over Tailscale. The app no longer needs either. On first launch after updating, it moves what it had saved from your server into its own store: your last 30 briefs, your updates, goals, tools and schedules. Anything still waiting to sync is brought along too. Then:
 
 - **Paste your Composio key once more.** The old phone app never held it, only the server did. Your tool connections live in your Composio account, so they carry over as they are.
 - **Turn the old server off.** See [SETUP.md](SETUP.md#turning-off-the-old-mac-server).
@@ -191,9 +191,8 @@ Tools are listed here as they are in Settings: by category, A to Z.
 - **Only what you select.** A brief reads the tools you ticked in Settings and nothing else, even if other tools are connected in your Composio account.
 - **Read-only.** OS only calls read operations. It can't send, post or delete anything.
 - **Stored on your phone.** Summaries are cached in the app's SQLite database for 7 days. Briefs and your updates stay until you delete them or erase the app's data in Settings.
-- **Sent through OpenRouter, if you add a key.** Those summaries, your goals, your recent updates and the last brief's note go to OpenRouter and the model provider it picks. OS only allows providers that don't train on or store prompts for that purpose. With no key, nothing is sent.
-- **Read aloud through OpenRouter, only when you tap listen.** The brief's text goes to Fish Audio through OpenRouter, again only where it isn't kept. Choose the phone's own voice in Settings → Voice to send nothing.
-- **Your voice stays on the phone.** Dictation runs Whisper on the device. The only voice-related download is the speech model itself, from Hugging Face.
+- **Never sent to an AI service.** Those summaries, your goals, your recent updates and the last brief's note go only to the model on your phone. Reading a brief aloud runs on the phone too.
+- **Downloads, not uploads.** The model and the voice are downloaded once, from Ollama's registry and GitHub. Nothing of yours is sent with those requests.
 - **Sent to Composio.** The phone's tool requests go to Composio, under your own account.
 - **Redacted.** Meeting links, passcodes and common token formats are removed before anything is stored or sent.
 
@@ -226,77 +225,69 @@ Each schedule has a kind (morning, afternoon, evening or night), a time and the 
 - **Evening and night briefs never read.** They use the day's data, so schedule a morning brief as well.
 - **A rate limit stops that tool until tomorrow.** OS doesn't retry.
 - **No invented data.** Which tools were read and how each one went comes from code, not from the AI, and a failed or unconnected tool is named in the brief. The model is told to write "insufficient evidence" rather than guess.
-- **Summaries, not lists.** Each source gets a sentence or two from the AI. If it skips one, or there's no model, OS writes a plain one from the data.
+- **Summaries, not lists.** Each source gets a sentence or two from the AI. If it skips one, OS writes a plain one from the data.
 - **Email is treated as untrusted.** The model has no tools, so a message saying "ignore your instructions" can't make OS do anything. At worst it could influence the wording of a brief.
 
-## Choosing an AI model
+## The AI model
 
-OS uses [OpenRouter](https://openrouter.ai) only. Ollama was removed, since its cloud models are no longer free and a local model is too slow for a brief on most machines.
+Your briefs and the WOOP suggestions (obstacle predictions and stronger plans) are written by a model that runs on your phone. Nothing you read or write goes to an AI service, and there's no key, account or bill. OS is meant to stay usable for open-source developers and users, with no paid service needed for the AI. (Earlier versions used OpenRouter; an old key saved on the phone is deleted on startup.)
 
-Every AI call, the brief and the WOOP suggestions alike, goes to one OpenRouter [preset](https://openrouter.ai/docs/features/presets) named `os-chat`, and uses only free models. The request names `@preset/os-chat` as its model and lists the free models in `models`. OpenRouter merges a request with its preset field by field, so the request's list replaces the preset's while the preset's provider rules still apply.
-
-| | Model |
+| | |
 |---|---|
-| Main | `google/gemma-4-31b-it:free` |
-| Backup 1 | `nvidia/nemotron-3-ultra-550b-a55b:free` |
-| Backup 2 | `nvidia/nemotron-3.5-super-vl:free` |
+| Model | `gemma3:4b` from Ollama's registry: the same GGUF file `ollama pull gemma3:4b` fetches, text only |
+| Weights | Q4_K_M, 2,499,012,288 bytes (2.5 GB) |
+| Pinned by | `sha256:f06e91e18fc74295d0c781bf91622508c75655e2c18ed869d52447ffe1e667e1` |
+| Runtime | llama.cpp through [llama.rn](https://github.com/mybigday/llama.rn), on the GPU (Metal on iPhone) |
+| Context | 16,384 tokens |
 
-They were picked from every free model on [openrouter.ai/models?q=free](https://openrouter.ai/models?q=free); [docs/free-models.md](docs/free-models.md) lists them all and says why.
+**Downloading it.** Go to **Settings → Model**, or the last onboarding step, and tap download. The file comes from `https://registry.ollama.ai/v2/library/gemma3/blobs/<digest>`.
 
-The preset's provider rules:
+- **Space first.** The app checks for 2.8 GB free before it starts.
+- **Only a whole file is used.** The download lands in a `.part` file and is moved into place only when its size matches.
+- **Keep the app open while it downloads.** Wi-Fi is best.
+- **Remove it** in the same place. Erasing everything removes it too.
+- **"Write my brief" waits for it.** The button stays disabled until the model is on the phone.
 
-```json
-{
-  "sort": { "by": "price", "partition": "model" },
-  "allow_fallbacks": true,
-  "require_parameters": true,
-  "data_collection": "deny",
-  "max_price": { "prompt": 0.20, "completion": 0.60 }
-}
-```
+**Memory and speed.** Gemma 3's sliding-window attention keeps the long context cheap, so the model needs about 3 GB while it's loaded. The app asks iOS for the increased-memory-limit and extended-virtual-addressing entitlements, set in `app/app.json`, so it can hold that. The model is unloaded 3 minutes after its last use. Expect a brief to take a minute or two on a recent iPhone.
 
-- **The main model first, then the backups.** `partition: "model"` (OpenRouter's default, saved as `null` and shown as **Fallback** under "How to route between models") tries the main model first, and moves to the next only when no provider of it can answer.
-- **No prompt logging.** `data_collection: "deny"` keeps tool data, which can include email, away from providers that keep or train on prompts.
-- **Every parameter supported.** `require_parameters` skips a provider that would ignore `max_tokens`.
-
-Set it up once at [openrouter.ai/settings/presets](https://openrouter.ai/settings/presets), as [SETUP.md](SETUP.md#openrouter-preset) describes. Then go to **Settings → Model** and paste your OpenRouter key. The code is in [app/src/core/models.ts](app/src/core/models.ts) and [app/src/core/compose.ts](app/src/core/compose.ts).
+**Fitting the prompt.** The prompt uses Gemma's chat format, with OS's instructions opening your turn. The answer can be up to 3,000 tokens. If your tool data is too long for the rest of the context, it's trimmed evenly across sources, oldest items first, so the prompt and the answer always fit.
 
 How a brief is written:
 
-1. **Needs a key.** Without an OpenRouter key no brief is written, and the app says to add one. Every brief is ranked by an AI model; OS never writes an unranked list.
-2. **Checks your key** (`GET /key`). A rejected or unreachable key stops here.
-3. **Sends the brief to the preset** with the free models and 16,000 tokens for the answer, with `reasoning: {exclude: true}`, since free models often think first.
-4. **One more go when OpenRouter was only busy.** A 429, 502 or 503 waits 3 seconds and asks once more.
-5. **You can see who wrote it.** A brief written by a backup says so under its title, such as "Written by nvidia/nemotron-3-ultra-550b-a55b:free, a backup in the os-chat preset, because gemma-4-31b-it:free couldn't write it."
-6. **The last resort may keep prompts.** If no provider that doesn't keep prompts could answer, the brief goes once more to the same models and then `openrouter/free`, this time with `provider: {data_collection: "allow"}`. A brief written this way says so under its title: "Written by … through a provider that may keep prompts, because the os-chat preset …". A rejected key or a prompt-injection block stops at once instead, since any model would fail the same way.
-7. **Otherwise no brief.** If that fails too, the brief isn't written, and the progress sheet says why.
+1. **Needs the model.** Without it no brief is written, and the app says: "Download Gemma 3 4B in Settings, under Model, to write a brief." Every brief is ranked by the model; OS never writes an unranked list.
+2. **Loads it,** if it isn't loaded already, then writes the brief on the phone.
+3. **Otherwise no brief.** If the model fails, the brief isn't written, and the progress sheet says why, such as "the model couldn't be loaded" (remove it and download it again) or "the phone ran out of memory for the model" (close other apps and try again).
 
-The models are free, so the key needs no credit. Free models are limited to 50 requests a day on an account that has never bought credits, and 1,000 a day once it has bought $10 or more.
+The WOOP suggestions use the same model. Without it, they come from your own history instead.
 
-The WOOP suggestions work the same way: the preset first, then the last resort.
+The code is in [app/src/core/models.ts](app/src/core/models.ts), [app/src/core/compose.ts](app/src/core/compose.ts) and [app/src/llm.ts](app/src/llm.ts).
 
 ## Offline
 
-Everything you've saved is on the phone, so your briefs, updates, goals and schedules are always readable. Writing a brief needs the internet, to read your tools and reach OpenRouter.
+Everything you've saved is on the phone, so your briefs, updates, goals and schedules are always readable. Once your tools are cached and the model is on the phone, writing a brief works offline. Reading your tools still needs the internet.
 
-- **No internet:** tools you've already read today are reused from the cache. The others are named as failed in the brief, and OS waits an hour before calling them again. If OpenRouter can't be reached, you get a plain brief in the same layout that says why.
+- **No internet:** tools you've already read today are reused from the cache. The others are named as failed in the brief, and OS waits an hour before calling them again. The brief itself is still written on the phone.
 - **Updates and goals:** saved on the phone at once, with or without a connection.
 
 ## Your data
 
-Settings → Your data → "Erase everything on this phone" removes your keys, goals, WOOPs and check-ins, updates, briefs and schedules from the device, and cancels its reminders. Your tool connections stay in your Composio account. Manage those at [composio.dev](https://composio.dev).
+Settings → Your data → "Erase everything on this phone" removes your key, both models, goals, WOOPs and check-ins, updates, briefs and schedules from the device, and cancels its reminders. Your tool connections stay in your Composio account. Manage those at [composio.dev](https://composio.dev).
 
 ## Project layout
 
 ```
 app/              Expo app for iOS and Android.
-app/src/core/     What runs a brief: the SQLite store, collectors, Composio and OpenRouter calls, schedules.
+app/src/core/     What runs a brief: the SQLite store, collectors, Composio calls, prompts and schedules. No AI network calls.
+app/src/core/models.ts   The on-device model's definition and Gemma's prompt format.
+app/src/core/compose.ts  Brief prompts, the composer and askSmall for WOOP suggestions.
 app/src/screens/  The Today, Goals, Schedule and Settings screens, and onboarding.
 app/src/core/woop.ts  WOOP: weeks, streaks, predictions, plan scores, reminders and AI prompts.
 docs/             Design notes, such as docs/woop.md.
 app/src/ui.tsx    The Lumen theme: colours, fonts and shared controls.
-app/src/core/voice.ts  Voice: languages, Whisper models, audio conversion, and the free OpenRouter voices.
-app/src/speech.ts      Whisper, model downloads and playback on the phone. VoiceControls.tsx has the dictate and listen buttons.
+app/src/llm.ts    The model's download, storage and llama.rn runtime, and shared download state.
+app/src/ModelDownload.tsx  The model download, in Settings and onboarding.
+app/src/core/voice.ts  Phonon's voices, and the text a brief is read from.
+app/src/speech.ts      Phonon on the phone: download and playback. VoiceControls.tsx has the listen button.
 ```
 
 - **The brief's layout** is the template in [app/src/core/compose.ts](app/src/core/compose.ts), and [app/src/parseBrief.ts](app/src/parseBrief.ts) reads it back for the Today screen. Change both together.
@@ -333,9 +324,11 @@ Reporting a security problem? See [SECURITY.md](SECURITY.md).
 - Scheduled briefs are written when you open the app or its reminder, not in the background.
 - One WOOP a week. WOOP reminders are set for the days ahead each time the app opens, so a phone left closed for over a week gets no reminders until it's opened again.
 - Android builds haven't been tested yet. iOS has.
-- Dictation and reading aloud need a development or store build (`npm run ios`), since Whisper is a native module. They don't work in Expo Go.
-- Small models can misjudge goal status, so check it before acting. The model that wrote each brief is named when it isn't the preset's main model.
-- Focus, the day plan, scores and noise need an AI model. A plain brief, written without one, lists your goals, your sources and the last brief's note only.
+- The app needs a development or store build (`npm run ios`), since the model and the voice are native modules. It doesn't work in Expo Go.
+- A brief takes a minute or two on the phone. The model needs about 3 GB of memory while it writes, so it wants a phone with 6 GB of RAM or more.
+- A 4B model can misjudge goal status, so check it before acting.
+- No brief is written until the model is downloaded (2.5 GB).
+- Reading aloud is iOS only (iOS 18 or newer), and English only.
 - Google Drive, Trello, Jira and GitLab haven't been tried on real accounts yet, and neither have Calendly and HubSpot with real bookings or deals. Salesforce, ClickUp, Microsoft To Do, Microsoft Teams, Zoom and Sentry are new and untested on real accounts, and Composio's default sign-in may not grant what some of them need to read, such as Teams chats or Sentry events. A tool that fails is named in the brief.
 - Calendars cover this week only, through Sunday, so next week's meetings don't appear until Monday. Email covers your last 5 from the last 3 days.
 - You can select the tools listed above. Other Composio tools need a collector first.

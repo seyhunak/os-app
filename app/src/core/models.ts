@@ -1,69 +1,40 @@
 /**
- * Every OpenRouter chat call names one preset, os-chat. The preset lives in your OpenRouter account
- * (openrouter.ai/settings/presets) and holds the provider rules. The request names the free models
- * to use, so OpenRouter picks among them and falls back on its own.
+ * The model that writes every brief, run on this phone with llama.cpp. It's downloaded once from
+ * Ollama's registry, as the same GGUF file `ollama pull gemma3:4b` fetches, so nothing is sent to
+ * any AI service and there's no key or account to pay for.
  */
-
-export const OPENROUTER_URL = 'https://openrouter.ai/api/v1';
-
-export const PRESET = 'os-chat';
-/** What goes in a request's `model` field to use the preset. */
-export const PRESET_MODEL = `@preset/${PRESET}`;
-
-/**
- * Every call goes to the preset with these free models, best first, sent as the request's `models`.
- * OpenRouter merges a request with its preset field by field, so this list takes the place of the
- * preset's own while its provider rules still apply. Picked from openrouter.ai/models?q=free by
- * running the real brief prompt through each; see `docs/free-models.md`.
- */
-export const MAIN_MODEL = 'google/gemma-4-31b-it:free';
-/** Tried in this order when the main model can't answer. */
-export const BACKUP_MODELS = ['nvidia/nemotron-3-ultra-550b-a55b:free', 'nvidia/nemotron-3.5-super-vl:free'] as const;
-export const PRESET_MODELS = [MAIN_MODEL, ...BACKUP_MODELS] as const;
-
-/**
- * The preset's provider rules, as set in OpenRouter. Kept here so Settings, the docs and the tests
- * say the same thing. The request doesn't send them: the preset does.
- * - Fallback between models: the main model first, then the backups in order. OpenRouter saves
- *   this as `partition: null`, its default, which is the same as "model".
- * - Within each model, the cheapest provider first.
- * - Only providers that support every parameter sent.
- * - Only providers that don't keep or train on prompts, since tool data can include email.
- * - At most $0.20 per million prompt tokens and $0.60 per million completion tokens.
- */
-export const PRESET_PROVIDER = {
-  sort: { by: 'price', partition: 'model' },
-  allow_fallbacks: true,
-  require_parameters: true,
-  data_collection: 'deny',
-  max_price: { prompt: 0.2, completion: 0.6 },
+export const LOCAL_MODEL = {
+  /** Ollama's name for it. */
+  id: 'gemma3:4b',
+  name: 'Gemma 3 4B',
+  /** The model layer of Ollama's `gemma3:4b` manifest: Q4_K_M weights, text only. */
+  digest: 'sha256:f06e91e18fc74295d0c781bf91622508c75655e2c18ed869d52447ffe1e667e1',
+  bytes: 2_499_012_288,
+  file: 'gemma3-4b-q4_k_m.gguf',
+  /**
+   * Room for the prompt and the answer, in tokens. Gemma 3 uses sliding-window attention on most
+   * layers, so a long context costs little memory.
+   */
+  contextTokens: 16_384,
 } as const;
 
-/**
- * OpenRouter's router to whatever free model is up, the very last model tried.
- */
-export const FREE_ROUTER = 'openrouter/free';
+export const OLLAMA_REGISTRY = 'https://registry.ollama.ai/v2/library';
+
+/** Where the model file is downloaded from. Ollama's registry redirects to its CDN. */
+export const modelUrl = () => `${OLLAMA_REGISTRY}/${LOCAL_MODEL.id.split(':')[0]}/blobs/${LOCAL_MODEL.digest}`;
+
+/** Room for the brief. */
+export const BRIEF_TOKENS = 3_000;
+
+/** "2499012288" reads as "2.5 GB". */
+export const gigabytes = (bytes: number) => `${(bytes / 1_000_000_000).toFixed(1)} GB`;
+export const megabytes = (bytes: number) => `${Math.round(bytes / 1_000_000)} MB`;
 
 /**
- * The last resort, when no provider that keeps nothing could answer: the same free models, then the
- * free router, from providers that may keep or train on prompts. Many free endpoints only come that
- * way. A brief written like this says so at the top.
+ * Gemma's chat format. Gemma has no system turn, so the instructions open the user turn, as
+ * Ollama's own template for gemma3 does.
  */
-export const LOGGING_FALLBACK = {
-  models: [...PRESET_MODELS, FREE_ROUTER],
-  provider: { data_collection: 'allow', allow_fallbacks: true },
-} as const;
-
-/** Free models may think before answering, so they get room for that too. Free, so it costs nothing. */
-export const FREE_TOKENS = 16_000;
-
-/** Room for the brief, with space for a model that thinks first. */
-export const BRIEF_TOKENS = FREE_TOKENS;
-
-/** "qwen/qwen3-30b-a3b-instruct-2507" reads as "qwen3-30b-a3b-instruct-2507". */
-export const modelName = (id: string) => id.split('/').pop() ?? id;
-
-/** "google/gemma-4-31b-it-20260402:free" is "google/gemma-4-31b-it". */
-export const baseModel = (id: string) => id.split(':')[0]!.replace(/-\d{8}$/, '');
-/** OpenRouter may answer with a dated or suffixed id, such as "google/gemma-4-31b-it-20260402:free". */
-export const isMainModel = (id: string | null | undefined) => !id || baseModel(id) === baseModel(MAIN_MODEL);
+export const GEMMA_STOP = '<end_of_turn>';
+export function gemmaPrompt(system: string, user: string): string {
+  return `<start_of_turn>user\n${system.trim()}\n\n${user.trim()}${GEMMA_STOP}\n<start_of_turn>model\n`;
+}

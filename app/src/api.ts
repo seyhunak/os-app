@@ -2,22 +2,15 @@ import type { Os, VoiceSettings } from './core/os';
 
 export type Kind = 'morning' | 'afternoon' | 'evening' | 'night';
 
-export type Provider = 'openrouter';
-
 export interface Status {
   composio: 'saved' | null;
-  openrouter: 'saved' | null;
   composioHint: string | null;
-  openrouterHint: string | null;
-  provider?: Provider;
-  /** The OpenRouter preset every AI call goes to. */
-  preset: string;
-  /** The preset's main model. */
-  model: string;
+  /** The model that writes briefs, on this phone, and whether it's downloaded. */
+  model: { id: string; name: string; bytes: number; installed: boolean };
   timezone: string | null;
   /** When the user's energy peaks, which shapes the day plan. */
   energyPeak?: 'early' | 'standard' | 'night';
-  /** Speech to text and read-aloud settings. */
+  /** Who reads a brief aloud. */
   voice?: VoiceSettings;
   selectedToolkits: string[];
   hasBriefs: boolean;

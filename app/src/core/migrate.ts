@@ -9,8 +9,6 @@ import type { Brief, LedgerEntry, Schedule, Store } from './db';
 export interface OldCopy {
   /** Every key the old app saved, with its raw value. */
   entries: Array<[string, string | null]>;
-  /** The OpenRouter key the old app kept in the Keychain for offline briefs. */
-  openRouterKey: string | null;
 }
 
 interface OldStatus {
@@ -100,7 +98,6 @@ export function migrateOldCopy(store: Store, old: OldCopy): { imported: boolean;
     for (const s of schedules) store.addSchedule({ kind: s.kind, time: s.time, days: s.days, timezone: s.timezone, enabled: s.enabled });
     store.setSetting(DONE, new Date().toISOString());
   });
-  if (old.openRouterKey && !store.getSecret('openrouter')) store.setSecret('openrouter', old.openRouterKey);
   return { imported: true, briefs: briefs.length, updates: updates.length };
 }
 

@@ -33,7 +33,7 @@ One WOOP a week, in four steps, each on its own screen. A clock at the top count
 
 ## AI, with history as the fallback
 
-Both AI features use the same OpenRouter path as briefs: your first model, then the rest of the free models from the last list OpenRouter gave, best first, with `provider: {data_collection: "deny"}` and reasoning off. Without a key, or when the AI fails, the same screen shows suggestions worked out on the phone from your history, and says why.
+Both AI features use the same model as briefs, Gemma 3 4B running on the phone. Before it's downloaded, or when it fails, the same screen shows suggestions worked out on the phone from your history, and says why.
 
 ### Smart obstacle prediction
 
@@ -81,7 +81,7 @@ The wish step of the WOOP flow lists them as one-tap picks, and the Goals tab li
 ## Data and privacy
 
 - **On the phone.** WOOPs and check-ins live in two SQLite tables, `woops` (one row per week) and `woop_checkins` (one row per WOOP and day). "Erase everything" removes both.
-- **Sent to OpenRouter only when you ask** for a prediction or a plan, and only when an OpenRouter key is set. Updates are redacted first, and everything sits inside a `<data>` tag the model is told to treat as data, never instructions.
+- **Never sent to an AI service.** Predictions and plans are written by the model on the phone, only when you ask. Updates are redacted first, and everything sits inside a `<data>` tag the model is told to treat as data, never instructions.
 
 ## Code
 

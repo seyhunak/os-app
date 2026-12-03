@@ -1,14 +1,11 @@
 import { BriefService, selectedToolkits } from './briefs';
 import { TOOLKITS, toolkitBySlug } from './collectors';
 import type { ComposioGateway, ConnectedAccount } from './composio';
-import { createComposer, DEFAULT_ENERGY_PEAK, isEnergyPeak, type EnergyPeak, describeComposeError, fetchCredits, OpenRouterError, type AiConfig, type AiRoute, type Composer, type OnProgress } from './compose';
-import { MAIN_MODEL, PRESET } from './models';
+import { createComposer, DEFAULT_ENERGY_PEAK, isEnergyPeak, type EnergyPeak, describeComposeError, type AiConfig, type Composer, type LocalModel, type OnProgress } from './compose';
+import { LOCAL_MODEL } from './models';
 import type { Brief, Kind, Schedule, Store } from './db';
 import { redact } from './redact';
-import {
-  DEFAULT_PHONON_VOICE, DEFAULT_SPEECH_VOICE, DEFAULT_VOICE_LANGUAGE, DEFAULT_WHISPER_MODEL, isPhononVoice, isSpeechVoice, isVoiceLanguage, isWhisperModel, speechText, synthesize,
-  type PhononVoice, type Speech, type SpeechVoice, type VoiceLanguage, type WhisperModel,
-} from './voice';
+import { DEFAULT_PHONON_VOICE, isPhononVoice, type PhononVoice } from './voice';
 import { dueSchedule, nextRun } from './schedule';
 import {
   addDays, insights, isCue, isObstacleTag, isWoopResult, LIMITS, localDay, plansFromHistory, predictFromHistory, streak, suggestObstacles, suggestPlans,
@@ -19,39 +16,27 @@ import {
 export interface OsDeps {
   store: Store;
   createGateway(apiKey: string): ComposioGateway;
+  /** The model on this phone, or null until it's downloaded. */
+  localModel?(): LocalModel | null;
   createComposer?(config: AiConfig): Composer;
-  verifyOpenRouterKey?(apiKey: string): Promise<void>;
-  /** Dollars left on the OpenRouter account. Defaults to OpenRouter's /credits. */
-  fetchCredits?(apiKey: string): Promise<number>;
   /** Told whenever schedules change, so the phone can set its reminders again. */
   onSchedulesChanged?(schedules: Schedule[]): void;
-  /** Predicts this week's obstacles. Defaults to OpenRouter. */
+  /** Predicts this week's obstacles. Defaults to the model on this phone. */
   suggestObstacles?(config: AiConfig, ctx: ObstacleContext): Promise<ObstacleSuggestion[]>;
-  /** Writes stronger if-then plans. Defaults to OpenRouter. */
+  /** Writes stronger if-then plans. Defaults to the model on this phone. */
   suggestPlans?(config: AiConfig, ctx: PlanContext): Promise<PlanSuggestion[]>;
   /** Told whenever the WOOP reminders change, so the phone can set them again. */
   onWoopChanged?(reminders: WoopReminder[]): void;
-  /** Reads text aloud with a free OpenRouter voice. Defaults to OpenRouter's /audio/speech. */
-  synthesize?(apiKey: string, text: string): Promise<Speech>;
   now?(): Date;
 }
 
-/** How you talk to OS and how it talks back. Saved on this phone. */
+/** Who reads a brief aloud. Saved on this phone. */
 export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
-  language: DEFAULT_VOICE_LANGUAGE,
-  whisperModel: DEFAULT_WHISPER_MODEL,
-  speechVoice: DEFAULT_SPEECH_VOICE,
   phononVoice: DEFAULT_PHONON_VOICE,
 };
 
 export interface VoiceSettings {
-  /** The language Whisper listens for, or 'auto'. */
-  language: VoiceLanguage;
-  /** The Whisper model that runs on this phone. */
-  whisperModel: WhisperModel;
-  /** Who reads a brief aloud. */
-  speechVoice: SpeechVoice;
-  /** Which Phonon voice reads, when Phonon does. */
+  /** Which Phonon voice reads. */
   phononVoice: PhononVoice;
 }
 
@@ -90,28 +75,19 @@ const checkKey = (apiKey: string) => {
 
 /**
  * Everything the old server did, run on this phone: keys in the Keychain, data in SQLite, and
- * your tools and the AI called directly. Composio and OpenRouter are the only services it talks to.
+ * your tools read through Composio, the only service it talks to. The AI runs on this phone.
  */
 export function createOs(deps: OsDeps) {
   const { store } = deps;
   const now = () => deps.now?.() ?? new Date();
   const composioKey = () => store.getSecret('composio');
-  const openRouterKey = () => store.getSecret('openrouter');
-  /** The last AI call's route, kept so Settings can say which model answered and how. */
-  const lastRoute = (): (AiRoute & { at: string }) | null => {
-    try {
-      const saved = store.getSetting('ai_last_route');
-      return saved ? (JSON.parse(saved) as AiRoute & { at: string }) : null;
-    } catch {
-      return null;
-    }
-  };
   const aiConfig = (): AiConfig | null => {
-    const apiKey = openRouterKey();
-    return apiKey
-      ? { provider: 'openrouter', apiKey, onRoute: (route) => store.setSetting('ai_last_route', JSON.stringify({ ...route, at: now().toISOString() })) }
-      : null;
+    const model = deps.localModel?.() ?? null;
+    return model ? { model } : null;
   };
+  // OpenRouter is gone: forget the key and what it left behind.
+  if (store.getSecret('openrouter')) store.deleteSecret('openrouter');
+  for (const key of ['ai_last_route', 'speech_voice', 'voice_language', 'whisper_model', 'ai_model_openrouter', 'free_models', 'openrouter_free_models', 'recommended_models']) store.deleteSetting(key);
   const gateway = () => {
     const key = composioKey();
     return key ? deps.createGateway(key) : null;
@@ -161,16 +137,8 @@ export function createOs(deps: OsDeps) {
   });
 
   const voice = (): VoiceSettings => {
-    const language = store.getSetting('voice_language');
-    const model = store.getSetting('whisper_model');
-    const speaker = store.getSetting('speech_voice');
     const phonon = store.getSetting('phonon_voice');
-    return {
-      language: isVoiceLanguage(language) ? language : DEFAULT_VOICE_LANGUAGE,
-      whisperModel: isWhisperModel(model) ? model : DEFAULT_WHISPER_MODEL,
-      speechVoice: isSpeechVoice(speaker) ? speaker : DEFAULT_SPEECH_VOICE,
-      phononVoice: isPhononVoice(phonon) ? phonon : DEFAULT_PHONON_VOICE,
-    };
+    return { phononVoice: isPhononVoice(phonon) ? phonon : DEFAULT_PHONON_VOICE };
   };
 
   const energyPeak = (): EnergyPeak => {
@@ -212,12 +180,9 @@ export function createOs(deps: OsDeps) {
     async status() {
       return {
         composio: composioKey() ? ('saved' as const) : null,
-        openrouter: openRouterKey() ? ('saved' as const) : null,
         composioHint: lastFour(composioKey()),
-        openrouterHint: lastFour(openRouterKey()),
-        provider: 'openrouter' as const,
-        preset: PRESET,
-        model: MAIN_MODEL,
+        /** The model on this phone, and whether it's downloaded. */
+        model: { id: LOCAL_MODEL.id, name: LOCAL_MODEL.name, bytes: LOCAL_MODEL.bytes, installed: aiConfig() !== null },
         timezone: store.getSetting('timezone'),
         energyPeak: energyPeak(),
         voice: voice(),
@@ -239,39 +204,9 @@ export function createOs(deps: OsDeps) {
       return { composio: 'saved' as const };
     },
 
-    async saveOpenRouterKey(apiKey: string) {
-      const key = checkKey(apiKey);
-      if (deps.verifyOpenRouterKey) {
-        try {
-          await deps.verifyOpenRouterKey(key);
-        } catch {
-          throw new OsError("OpenRouter didn't accept that key, or couldn't be reached. Check the key and try again.");
-        }
-      }
-      store.setSecret('openrouter', key);
-      return { openrouter: 'saved' as const };
-    },
-
-    /**
-     * For Settings: the last AI call's route, and the credit left on the OpenRouter account, which
-     * decides whether the next call goes to the preset or the free router.
-     */
-    async aiStatus(): Promise<{ lastRoute: (AiRoute & { at: string }) | null; credit: number | null; creditError: string | null; keyRejected: boolean }> {
-      const apiKey = openRouterKey();
-      if (!apiKey) return { lastRoute: lastRoute(), credit: null, creditError: null, keyRejected: false };
-      try {
-        const credit = await (deps.fetchCredits ?? fetchCredits)(apiKey);
-        return { lastRoute: lastRoute(), credit, creditError: null, keyRejected: false };
-      } catch (error) {
-        const keyRejected = error instanceof OpenRouterError && error.status === 401;
-        return { lastRoute: lastRoute(), credit: null, creditError: describeComposeError(error), keyRejected };
-      }
-    },
-
-    async removeCredential(name: 'composio' | 'openrouter') {
+    async removeCredential(name: 'composio') {
       store.deleteSecret(name);
-      if (name === 'openrouter') store.deleteSetting('ai_last_route');
-      if (name === 'composio') forgetAccounts();
+      forgetAccounts();
       return { ok: true };
     },
 
@@ -342,35 +277,11 @@ export function createOs(deps: OsDeps) {
     },
 
     async saveVoice(change: Partial<VoiceSettings>) {
-      if (change.language !== undefined) {
-        if (!isVoiceLanguage(change.language)) throw new OsError('Unknown language');
-        store.setSetting('voice_language', change.language);
-      }
-      if (change.whisperModel !== undefined) {
-        if (!isWhisperModel(change.whisperModel)) throw new OsError('Unknown speech model');
-        store.setSetting('whisper_model', change.whisperModel);
-      }
-      if (change.speechVoice !== undefined) {
-        if (!isSpeechVoice(change.speechVoice)) throw new OsError('Unknown voice');
-        store.setSetting('speech_voice', change.speechVoice);
-      }
       if (change.phononVoice !== undefined) {
         if (!isPhononVoice(change.phononVoice)) throw new OsError('Unknown voice');
         store.setSetting('phonon_voice', change.phononVoice);
       }
       return { voice: voice() };
-    },
-
-    /**
-     * A brief as MP3, read by a free OpenRouter voice. Throws when there's no key or no free voice
-     * could read it, so the phone can read it with its own voice instead.
-     */
-    async speak(markdown: string): Promise<Speech> {
-      const apiKey = openRouterKey();
-      if (!apiKey) throw new OsError('Add an OpenRouter key to use the free voices');
-      const text = speechText(markdown);
-      if (!text) throw new OsError('There is nothing to read');
-      return (deps.synthesize ?? ((key, t) => synthesize(key, t)))(apiKey, text);
     },
 
     async saveTimezone(timezone: string) {
@@ -499,7 +410,7 @@ export function createOs(deps: OsDeps) {
       const updates = recentUpdates();
       const fromHistory = predictFromHistory(history, updates, energyPeak(), now());
       const config = aiConfig();
-      if (!config || !wish.trim()) return { suggestions: fromHistory, source: 'history', note: config ? null : 'Add an OpenRouter key in Settings for AI predictions.' };
+      if (!config || !wish.trim()) return { suggestions: fromHistory, source: 'history', note: config ? null : `Download ${LOCAL_MODEL.name} in Settings for AI predictions.` };
       try {
         const ai = await (deps.suggestObstacles ?? suggestObstacles)(config, { wish: wish.trim().slice(0, LIMITS.wish), peak: energyPeak(), history, updates: updates.map(redact), fromHistory });
         return { suggestions: ai, source: 'ai', note: null };
@@ -513,7 +424,7 @@ export function createOs(deps: OsDeps) {
       const history = woopHistory().summaries.filter((s) => s.woop.weekStart < weekStartOf(now()));
       const fromHistory = plansFromHistory(history, input.tag);
       const config = aiConfig();
-      if (!config) return { suggestions: fromHistory, source: 'history', note: 'Add an OpenRouter key in Settings for AI plans.' };
+      if (!config) return { suggestions: fromHistory, source: 'history', note: `Download ${LOCAL_MODEL.name} in Settings for AI plans.` };
       try {
         const ai = await (deps.suggestPlans ?? suggestPlans)(config, { ...input, history });
         // A plan you've tested keeps its record, and the best proven one stays on the list.

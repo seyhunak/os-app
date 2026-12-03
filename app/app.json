@@ -11,6 +11,10 @@
       "bundleIdentifier": "dev.osapp.os",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
+      },
+      "entitlements": {
+        "com.apple.developer.kernel.increased-memory-limit": true,
+        "com.apple.developer.kernel.extended-virtual-addressing": true
       }
     },
     "android": {
@@ -33,19 +37,19 @@
         {}
       ],
       [
-        "expo-audio",
-        {
-          "microphonePermission": "OS listens only after you tap the mic, and turns what you say into text on this phone.",
-          "recordAudioAndroid": true,
-          "enableBackgroundPlayback": false
-        }
-      ],
-      [
         "expo-build-properties",
         {
           "ios": {
             "deploymentTarget": "18.0"
           }
+        }
+      ],
+      [
+        "llama.rn",
+        {
+          "enableEntitlements": false,
+          "forceCxx20": true,
+          "enableOpenCL": false
         }
       ]
     ],
