@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import { OpenRouterError } from '../src/core/compose';
 import { createOs, OsError } from '../src/core/os';
 import {
-  appendDictation, cleanTranscript, describeSpeechError, isVoiceLanguage, speechText, synthesize, toWhisperPcm, TTS_MAX_CHARS, TTS_MODELS, VOICE_LANGUAGES,
+  appendDictation, cleanTranscript, describeSpeechError, isVoiceLanguage, speechText, synthesize, ttsModelName, toWhisperPcm, TTS_MAX_CHARS, TTS_MODELS, VOICE_LANGUAGES,
   WHISPER_MODELS, whisperModelUrl,
 } from '../src/core/voice';
 import { memoryStore } from './helpers';
@@ -142,6 +142,12 @@ describe('synthesize', () => {
   it('says why in a few words', () => {
     assert.equal(describeSpeechError(new OpenRouterError(429, 'x')), 'the free voice models are busy');
     assert.equal(describeSpeechError(new OpenRouterError(404, 'No endpoints found matching your data policy')), 'no free voice model is available without logging what it reads');
+    assert.equal(describeSpeechError(new Error('Add an OpenRouter key to use the free voices')), "there's no OpenRouter key yet");
+  });
+
+  it('names the models as people would say them', () => {
+    assert.equal(ttsModelName(TTS_MODELS[0]), 'Fish Audio S3 Pro');
+    assert.equal(ttsModelName('acme/voice-2:free'), 'voice-2');
   });
 });
 

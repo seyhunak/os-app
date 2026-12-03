@@ -111,6 +111,12 @@ export function appendDictation(current: string, spoken: string, max = Infinity)
  * Turbo, the other free model, is left out: it returns raw PCM only and has English voices only.
  */
 export const TTS_MODELS = ['fish-audio/s3-pro:free', 'fish-audio/s2.1-pro-free:free'] as const;
+const TTS_MODEL_NAMES: Record<string, string> = {
+  'fish-audio/s3-pro:free': 'Fish Audio S3 Pro',
+  'fish-audio/s2.1-pro-free:free': 'Fish Audio S2.1 Pro',
+};
+/** A model's name as people would say it, such as "Fish Audio S3 Pro". */
+export const ttsModelName = (id: string) => TTS_MODEL_NAMES[id] ?? id.split('/').pop()!.replace(/:free$/, '');
 export const TTS_TIMEOUT_MS = 60_000;
 /** Fish Audio reads up to about this many characters well in one request. */
 export const TTS_MAX_CHARS = 4_000;
@@ -206,5 +212,6 @@ export function describeSpeechError(error: unknown): string {
     return `OpenRouter said: ${error.message}`;
   }
   if (error instanceof Error && error.name === 'AbortError') return 'the free voice took too long';
+  if (error instanceof Error && /OpenRouter key/.test(error.message)) return "there's no OpenRouter key yet";
   return error instanceof Error ? error.message : 'the free voice failed';
 }

@@ -8,7 +8,7 @@ import { DEFAULT_ENERGY_PEAK, ENERGY_PEAK_LABEL, ENERGY_PEAK_PROFILE, ENERGY_PEA
 import { Button, Card, Chip, ErrorNote, Field, message, Screen, Section, Title, useColors, F } from '../ui';
 import type { VoiceSettings } from '../core/os';
 import {
-  DEFAULT_SPEECH_VOICE, DEFAULT_VOICE_LANGUAGE, DEFAULT_WHISPER_MODEL, megabytes, TTS_MODELS, VOICE_LANGUAGES, voiceLanguageName, WHISPER_MODEL_IDS,
+  DEFAULT_SPEECH_VOICE, DEFAULT_VOICE_LANGUAGE, DEFAULT_WHISPER_MODEL, megabytes, TTS_MODELS, ttsModelName, VOICE_LANGUAGES, voiceLanguageName, WHISPER_MODEL_IDS,
   WHISPER_MODELS, type WhisperModel,
 } from '../core/voice';
 import { deleteModel, downloadModel, hasModel } from '../speech';
@@ -273,7 +273,7 @@ function VoiceSection({ api, saved, onChanged }: { api: Api; saved: VoiceSetting
         </View>
         <Text style={help}>
           {voice.speechVoice === 'openrouter'
-            ? `${TTS_MODELS.map(short).join(', then ')}, free through OpenRouter. The brief's text goes to Fish Audio, only where it isn't kept. If neither answers, this phone reads it.`
+            ? `${TTS_MODELS.map(ttsModelName).join(', then ')}, free through OpenRouter. The brief's text goes to Fish Audio, only where it isn't kept. If neither answers, this phone reads it.`
             : 'Works offline and sends nothing. Sounds more robotic.'}
         </Text>
       </View>

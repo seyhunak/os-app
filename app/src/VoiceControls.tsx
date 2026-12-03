@@ -3,7 +3,7 @@ import { ActivityIndicator, Platform, Pressable, Text, View } from 'react-native
 import { requestRecordingPermissionsAsync, useAudioStream } from 'expo-audio';
 import type { VoiceSettings } from './core/os';
 import {
-  DEFAULT_SPEECH_VOICE, DEFAULT_VOICE_LANGUAGE, DEFAULT_WHISPER_MODEL, describeSpeechError, MAX_DICTATION_SECONDS, speechText, toWhisperPcm,
+  DEFAULT_SPEECH_VOICE, DEFAULT_VOICE_LANGUAGE, DEFAULT_WHISPER_MODEL, describeSpeechError, MAX_DICTATION_SECONDS, speechText, toWhisperPcm, ttsModelName,
   WHISPER_RATE,
 } from './core/voice';
 import { hasModel, playAudio, prepareAudio, speakOnDevice, transcribe, type Playback } from './speech';
@@ -100,7 +100,7 @@ export function MicButton({ onText, label = 'Dictate' }: { onText(text: string):
   const listening = state === 'listening';
   const text = listening ? 'Listening · tap to stop' : state === 'writing' ? 'Writing it down' : label;
   return (
-    <View style={{ gap: 6, alignSelf: 'flex-start' }}>
+    <View style={{ gap: 6, alignItems: 'flex-start' }}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={listening ? 'Stop dictating' : label}
@@ -148,7 +148,7 @@ export function ListenButton({ api, markdown }: { api: Api; markdown: string }) 
     try {
       const speech = await api.speak(markdown);
       if (cancelled.current) return;
-      setBy(speech.model);
+      setBy(ttsModelName(speech.model));
       playback.current = await playAudio(speech.audio, done);
       setState('playing');
     } catch (e) {
