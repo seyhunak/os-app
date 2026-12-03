@@ -1,7 +1,10 @@
 {
   "extends": "expo/tsconfig.base",
   "compilerOptions": {
-    "strict": true
+    "strict": true,
+    "paths": {
+      "whisper.rn/index": ["./node_modules/whisper.rn/lib/typescript/index.d.ts"]
+    }
   },
   "exclude": ["node_modules", "test", "scripts"]
 }

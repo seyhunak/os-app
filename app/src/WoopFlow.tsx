@@ -6,6 +6,8 @@ import {
   CUES, ifThen, LIMITS, OBSTACLE_TAGS, TAG_LABEL, type Cue, type ObstacleSuggestion, type ObstacleTag, type PlanSuggestion, type Woop,
 } from './core/woop';
 import { Button, DarkTheme, ErrorNote, F, R, display, message, useColors } from './ui';
+import { appendDictation } from './core/voice';
+import { MicButton } from './VoiceControls';
 
 const STEPS = ['Wish', 'Outcome', 'Obstacle', 'Plan'] as const;
 const VISUALIZE_SECONDS = 30;
@@ -95,21 +97,24 @@ function Flow({ api, editing, wishes, onClose, onSaved }: { api: Api; editing: W
   };
 
   const input = (value: string, onChange: (t: string) => void, max: number, placeholder: string, label: string, multiline = false) => (
-    <TextInput
-      accessibilityLabel={label}
-      // The obstacle step opens on its predictions, which the keyboard would cover.
-      autoFocus={step !== 2}
-      value={value}
-      onChangeText={onChange}
-      maxLength={max}
-      multiline={multiline}
-      blurOnSubmit
-      returnKeyType={step === 3 ? 'done' : 'next'}
-      onSubmitEditing={() => void next()}
-      placeholder={placeholder}
-      placeholderTextColor={c.muted}
-      style={{ color: c.text, fontFamily: F.text, fontSize: 22, lineHeight: 30, paddingVertical: 12, borderBottomWidth: 1, borderColor: c.line2, ...(multiline ? { minHeight: 90, textAlignVertical: 'top' } : null) }}
-    />
+    <View style={{ gap: 10 }}>
+      <TextInput
+        accessibilityLabel={label}
+        // The obstacle step opens on its predictions, which the keyboard would cover.
+        autoFocus={step !== 2}
+        value={value}
+        onChangeText={onChange}
+        maxLength={max}
+        multiline={multiline}
+        blurOnSubmit
+        returnKeyType={step === 3 ? 'done' : 'next'}
+        onSubmitEditing={() => void next()}
+        placeholder={placeholder}
+        placeholderTextColor={c.muted}
+        style={{ color: c.text, fontFamily: F.text, fontSize: 22, lineHeight: 30, paddingVertical: 12, borderBottomWidth: 1, borderColor: c.line2, ...(multiline ? { minHeight: 90, textAlignVertical: 'top' } : null) }}
+      />
+      <MicButton onText={(spoken) => onChange(appendDictation(value, spoken, max))} />
+    </View>
   );
 
   const over = elapsed > TARGET_SECONDS;

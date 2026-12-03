@@ -3,6 +3,7 @@ import { Pressable, Text, useWindowDimensions, View, type TextStyle } from 'reac
 import type { Brief, Kind, LedgerEntry, Source } from '../api';
 import { BriefProgress, useBriefProgress } from '../BriefProgress';
 import { Markdown } from '../Markdown';
+import { ListenButton } from '../VoiceControls';
 import { SwipeRow } from '../SwipeRow';
 import type { Api } from '../api';
 import { useRefresh } from '../refresh';
@@ -367,7 +368,7 @@ const healthOf = (goals: Goal[]) =>
     .map(([status, n]) => `${n} ${STATUS_LABEL[status].toLowerCase()}`)
     .join(', ') || null;
 
-function FrontPage({ brief, wide, ledger }: { brief: Brief; wide: boolean; ledger: LedgerEntry[] | null }) {
+function FrontPage({ api, brief, wide, ledger }: { api: Api; brief: Brief; wide: boolean; ledger: LedgerEntry[] | null }) {
   const c = useColors();
   const parsed = parseBrief(brief.markdown, brief.sources.map((s) => s.name));
   const greeting = parsed.greeting ?? GREETING[brief.kind] ?? edition(brief.kind);
@@ -376,6 +377,7 @@ function FrontPage({ brief, wide, ledger }: { brief: Brief; wide: boolean; ledge
     return (
       <View style={{ gap: 20 }}>
         <Masthead brief={brief} greeting={greeting} wide={wide} />
+        <ListenButton key={brief.id} api={api} markdown={brief.markdown} />
         <Markdown source={brief.markdown} />
       </View>
     );
@@ -391,6 +393,7 @@ function FrontPage({ brief, wide, ledger }: { brief: Brief; wide: boolean; ledge
       {/* Section one: the brief. */}
       <View style={{ gap: 32 }}>
         <Masthead brief={brief} greeting={greeting} wide={wide} />
+        <ListenButton key={brief.id} api={api} markdown={brief.markdown} />
         {parsed.notice ? <Text style={{ color: c.muted, fontFamily: F.text, fontSize: 15, lineHeight: 22 }}>{parsed.notice}</Text> : null}
         {parsed.focusItems.length || parsed.focus ? <Focus items={parsed.focusItems} text={parsed.focus} wide={wide} /> : null}
         {parsed.plan.length ? <DayPlan blocks={parsed.plan} createdAt={brief.createdAt} /> : null}
@@ -574,7 +577,7 @@ export function TodayScreen({ api, hasSchedules, onSchedule }: { api: Api; hasSc
         onClose={closeProgress}
       />
       {stale && latest ? <StaleNote brief={latest} generating={generating} /> : null}
-      {current ? <FrontPage brief={current} wide={wide} ledger={ledger} /> : <Text style={{ color: c.muted, fontFamily: F.text, fontSize: 18 }}>No briefs yet. Write your first one below.</Text>}
+      {current ? <FrontPage api={api} brief={current} wide={wide} ledger={ledger} /> : <Text style={{ color: c.muted, fontFamily: F.text, fontSize: 18 }}>No briefs yet. Write your first one below.</Text>}
 
       {!hasSchedules ? (
         <View style={{ gap: 10 }}>

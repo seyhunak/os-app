@@ -3,6 +3,8 @@ import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, Tex
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Api, LedgerEntry } from './api';
 import { Button, ErrorNote, message, useColors, F } from './ui';
+import { appendDictation } from './core/voice';
+import { MicButton } from './VoiceControls';
 
 const MAX_LENGTH = 1000;
 const RECENT = 3;
@@ -60,6 +62,7 @@ export function UpdateModal({ api, visible, onClose }: { api: Api; visible: bool
                 placeholderTextColor={c.muted}
                 style={{ minHeight: 110, borderWidth: 1, borderColor: c.line, borderRadius: 6, backgroundColor: c.deep, padding: 14, color: c.text, fontFamily: F.text, fontSize: 18, lineHeight: 26, textAlignVertical: 'top' }}
               />
+              <MicButton onText={(spoken) => { setText((t) => appendDictation(t, spoken, MAX_LENGTH)); setSaved(false); }} />
               {saved ? (
                 <Text accessibilityLiveRegion="polite" style={{ color: c.accent, fontSize: 14, fontFamily: F.sansMedium }}>Saved to your ledger. Your next brief will use this.</Text>
               ) : (

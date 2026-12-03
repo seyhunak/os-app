@@ -6,6 +6,13 @@ import { ToolList } from '../ToolList';
 import { FREE_ROUTER, PRESET_MODEL, PRESET_MODELS } from '../core/models';
 import { DEFAULT_ENERGY_PEAK, ENERGY_PEAK_LABEL, ENERGY_PEAK_PROFILE, ENERGY_PEAKS, type EnergyPeak } from '../core/compose';
 import { Button, Card, Chip, ErrorNote, Field, message, Screen, Section, Title, useColors, F } from '../ui';
+import { DEFAULT_VOICE_SETTINGS, type VoiceSettings } from '../core/os';
+import {
+  megabytes, PHONON_MODEL, PHONON_VOICES, TTS_MODELS, ttsModelName, VOICE_LANGUAGES, voiceLanguageName, WHISPER_MODEL_IDS, WHISPER_MODELS,
+  type WhisperModel,
+} from '../core/voice';
+import { deleteModel, deletePhonon, downloadModel, downloadPhonon, hasModel, hasPhonon, phononAvailable } from '../speech';
+import { voiceAvailable } from '../VoiceControls';
 
 const DOTS = '••••••••••••';
 
@@ -61,6 +68,7 @@ function DataSection({ api, onErased }: { api: Api; onErased(): void }) {
   const erase = async () => {
     try {
       await api.eraseEverything();
+      await Promise.all([...WHISPER_MODEL_IDS.map((m) => deleteModel(m).catch(() => undefined)), deletePhonon().catch(() => undefined)]);
       setConfirm(false);
       onErased();
     } catch (e) {
@@ -70,12 +78,12 @@ function DataSection({ api, onErased }: { api: Api; onErased(): void }) {
   return (
     <View style={{ gap: 10 }}>
       <Text style={{ color: c.text, fontFamily: F.sans, fontSize: 15, lineHeight: 22 }}>
-        OS runs on this phone. Your keys are in its Keychain, and your goals, updates and briefs are in its own storage. It sends requests only to Composio, to read your tools, and to OpenRouter, to write the brief.
+        OS runs on this phone. Your keys are in its Keychain, and your goals, updates and briefs are in its own storage. It sends requests only to Composio, to read your tools, and to OpenRouter, to write the brief and, if you ask, read it aloud. Your voice is turned into text on this phone, and speech models download from Hugging Face.
       </Text>
       <ErrorNote message={error} />
       {confirm ? (
         <>
-          <Text accessibilityLiveRegion="polite" style={{ color: c.text, fontFamily: F.sans, fontSize: 15, lineHeight: 21 }}>Erase your keys, goals, updates, briefs and schedules from this phone? This can't be undone. Your Composio connections stay in your Composio account.</Text>
+          <Text accessibilityLiveRegion="polite" style={{ color: c.text, fontFamily: F.sans, fontSize: 15, lineHeight: 21 }}>Erase your keys, goals, updates, briefs, schedules and speech models from this phone? This can't be undone. Your Composio connections stay in your Composio account.</Text>
           <View style={{ flexDirection: 'row', gap: 10 }}>
             <View style={{ flex: 1 }}><Button label="Erase" variant="danger" onPress={() => void erase()} /></View>
             <View style={{ flex: 1 }}><Button label="Cancel" variant="secondary" onPress={() => setConfirm(false)} /></View>
@@ -185,6 +193,140 @@ function EnergySection({ api, saved, onChanged }: { api: Api; saved: EnergyPeak;
   );
 }
 
+/**
+ * The language you speak, the Whisper model that hears it on this phone, and who reads briefs
+ * aloud. Each choice is saved as soon as it's picked.
+ */
+function VoiceSection({ api, saved, onChanged }: { api: Api; saved: VoiceSettings; onChanged(): void }) {
+  const c = useColors();
+  const [voice, setVoice] = useState(saved);
+  const [error, setError] = useState<string | null>(null);
+  const [progress, setProgress] = useState<Partial<Record<WhisperModel, number>>>({});
+  const [, setTick] = useState(0);
+  useEffect(() => setVoice(saved), [saved]);
+  const save = (change: Partial<VoiceSettings>) => {
+    const before = voice;
+    setVoice({ ...voice, ...change });
+    setError(null);
+    api.saveVoice(change).then(onChanged, (e) => { setVoice(before); setError(message(e)); });
+  };
+  const download = async (model: WhisperModel) => {
+    setError(null);
+    setProgress((p) => ({ ...p, [model]: 0 }));
+    try {
+      await downloadModel(model, (f) => setProgress((p) => ({ ...p, [model]: f })));
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setProgress((p) => { const next = { ...p }; delete next[model]; return next; });
+    }
+  };
+  const remove = async (model: WhisperModel) => {
+    await deleteModel(model).catch((e) => setError(message(e)));
+    setTick((t) => t + 1);
+  };
+  // Phonon: a fraction while downloading, 'installing' while it's checked and compiled.
+  const [phonon, setPhonon] = useState<number | 'installing' | null>(null);
+  const getPhonon = async () => {
+    setError(null);
+    setPhonon(0);
+    try {
+      await downloadPhonon((f) => setPhonon(f >= 1 ? 'installing' : f));
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setPhonon(null);
+    }
+  };
+  const removePhonon = async () => {
+    await deletePhonon().catch((e) => setError(message(e)));
+    setTick((t) => t + 1);
+  };
+  const phononReady = hasPhonon();
+  const model = voice.whisperModel;
+  const ready = hasModel(model);
+  const downloading = progress[model];
+  const label = { fontFamily: F.sansMedium, fontSize: 14, color: c.text } as const;
+  const help = { color: c.muted, fontFamily: F.sans, fontSize: 13, lineHeight: 19 } as const;
+  return (
+    <View style={{ gap: 14 }}>
+      <Text style={{ color: c.ink2, fontFamily: F.text, fontSize: 15, lineHeight: 22 }}>
+        Dictate updates and plans with the mic button. Whisper turns your words into text on this phone, so your voice never leaves it.
+      </Text>
+
+      <View style={{ gap: 8 }}>
+        <Text style={label}>Language you speak</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {VOICE_LANGUAGES.map(([code, name]) => <Chip key={code} label={name} selected={voice.language === code} onPress={() => save({ language: code })} />)}
+        </View>
+        <Text style={help}>{voice.language === 'auto' ? 'Whisper works out the language from what you say. Picking yours makes it quicker and more accurate.' : `Whisper listens for ${voiceLanguageName(voice.language)}, and the phone's voice reads in it too.`}</Text>
+      </View>
+
+      <View style={{ gap: 8 }}>
+        <Text style={label}>Speech model</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {WHISPER_MODEL_IDS.map((m) => (
+            <Chip key={m} label={`${WHISPER_MODELS[m].label} · ${megabytes(WHISPER_MODELS[m].bytes)}`} selected={model === m} onPress={() => save({ whisperModel: m })} />
+          ))}
+        </View>
+        <Text style={help}>{WHISPER_MODELS[model].note}</Text>
+        {!voiceAvailable ? <Text style={help}>Dictation works in the iPhone and Android app.</Text>
+          : downloading !== undefined ? (
+            <Text accessibilityLiveRegion="polite" style={{ color: c.text, fontFamily: F.mono, fontSize: 13 }}>{`downloading ${Math.round(downloading * 100)}%`}</Text>
+          ) : ready ? (
+            <Button label={`Remove ${WHISPER_MODELS[model].label} model`} variant="secondary" onPress={() => void remove(model)} />
+          ) : (
+            <Button label={`Download ${WHISPER_MODELS[model].label} model, ${megabytes(WHISPER_MODELS[model].bytes)}`} onPress={() => void download(model)} />
+          )}
+        {ready ? <Text style={help}>On this phone and ready. Works offline.</Text> : <Text style={help}>A one-time download from Hugging Face. Wi-Fi is best.</Text>}
+      </View>
+
+      <View style={{ gap: 8 }}>
+        <Text style={label}>Reading briefs aloud</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          <Chip label="Phonon" selected={voice.speechVoice === 'phonon'} onPress={() => save({ speechVoice: 'phonon' })} />
+          <Chip label="Free AI voice" selected={voice.speechVoice === 'openrouter'} onPress={() => save({ speechVoice: 'openrouter' })} />
+          <Chip label="This phone's voice" selected={voice.speechVoice === 'device'} onPress={() => save({ speechVoice: 'device' })} />
+        </View>
+        <Text style={help}>
+          {voice.speechVoice === 'phonon'
+            ? "Gradium's Phonon reads on this phone, faster than it speaks, and sends nothing. English only: for other languages this phone's voice reads."
+            : voice.speechVoice === 'openrouter'
+              ? `${TTS_MODELS.map(ttsModelName).join(', then ')}, free through OpenRouter. The brief's text goes to Fish Audio, only where it isn't kept. If neither answers, this phone reads it.`
+              : 'Works offline and sends nothing. Sounds more robotic.'}
+        </Text>
+      </View>
+
+      {voice.speechVoice === 'phonon' ? (
+        <View style={{ gap: 8 }}>
+          <Text style={label}>Phonon voice</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {PHONON_VOICES.map(([id, name, accent]) => (
+              <Chip key={id} label={`${name} · ${accent}`} selected={voice.phononVoice === id} onPress={() => save({ phononVoice: id })} />
+            ))}
+          </View>
+          {!phononAvailable ? <Text style={help}>Phonon works in the iPhone app, on iOS 18 or later.</Text>
+            : phonon === 'installing' ? (
+              <Text accessibilityLiveRegion="polite" style={{ color: c.text, fontFamily: F.mono, fontSize: 13 }}>checking and preparing the voice</Text>
+            ) : phonon !== null ? (
+              <Text accessibilityLiveRegion="polite" style={{ color: c.text, fontFamily: F.mono, fontSize: 13 }}>{`downloading ${Math.round(phonon * 100)}%`}</Text>
+            ) : phononReady ? (
+              <Button label="Remove Phonon" variant="secondary" onPress={() => void removePhonon()} />
+            ) : (
+              <Button label={`Download Phonon, ${megabytes(PHONON_MODEL.bytes)}`} onPress={() => void getPhonon()} />
+            )}
+          {phononAvailable ? (
+            <Text style={help}>
+              {phononReady ? 'On this phone and ready. Works offline.' : 'A one-time download from Gradium on GitHub. Wi-Fi is best.'}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+      <ErrorNote message={error} />
+    </View>
+  );
+}
+
 export function SettingsScreen({ api, status, onChanged }: { api: Api; status: Status; onChanged(): void }) {
   // Set-up sections start collapsed to keep the page quiet. Anything missing starts open.
   const keys = composioState(status);
@@ -195,6 +337,9 @@ export function SettingsScreen({ api, status, onChanged }: { api: Api; status: S
       <Title>Settings</Title>
       <Section title="Energy" collapsed summary={ENERGY_PEAK_LABEL[status.energyPeak ?? DEFAULT_ENERGY_PEAK]}>
         <EnergySection api={api} saved={status.energyPeak ?? DEFAULT_ENERGY_PEAK} onChanged={onChanged} />
+      </Section>
+      <Section title="Voice" collapsed summary={`${voiceLanguageName((status.voice ?? DEFAULT_VOICE_SETTINGS).language)} · ${WHISPER_MODELS[(status.voice ?? DEFAULT_VOICE_SETTINGS).whisperModel].label}`}>
+        <VoiceSection api={api} saved={status.voice ?? DEFAULT_VOICE_SETTINGS} onChanged={onChanged} />
       </Section>
       <Section title="Tools" collapsed={tools > 0} summary={tools ? `${tools} ${tools === 1 ? 'tool' : 'tools'} selected` : 'None selected'}>
         <ToolList api={api} />

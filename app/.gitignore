@@ -39,3 +39,7 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Phonon core, fetched by modules/phonon/ios/OSPhonon.podspec
+modules/phonon/ios/PhononCore.xcframework/
+modules/phonon/ios/PhononCore.xcframework.zip

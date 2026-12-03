@@ -5,6 +5,8 @@ import { ifThen, TAG_LABEL, type WeekSummary, type WoopResult } from '../core/wo
 import { RefreshContext } from '../refresh';
 import { WoopFlow } from '../WoopFlow';
 import { Button, Card, ErrorNote, F, Loading, R, Screen, display, message, useColors, type Colors } from '../ui';
+import { appendDictation } from '../core/voice';
+import { MicButton } from '../VoiceControls';
 
 type WoopView = Awaited<ReturnType<Api['woop']>>;
 
@@ -220,6 +222,7 @@ function ReviewCard({ api, week, title, onDone }: { api: Api; week: WeekSummary;
         placeholderTextColor={c.muted}
         style={{ minHeight: 48, borderWidth: 1, borderColor: c.line2, borderRadius: R.control, backgroundColor: c.bg, paddingHorizontal: 14, color: c.text, fontFamily: F.text, fontSize: 16 }}
       />
+      <MicButton onText={(spoken) => setNote((n) => appendDictation(n, spoken, 500))} />
       <View style={{ flexDirection: 'row', gap: 8 }}>
         {(['achieved', 'partial', 'missed'] as const).map((r) => (
           <View key={r} style={{ flex: 1 }}>

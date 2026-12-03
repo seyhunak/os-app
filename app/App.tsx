@@ -17,6 +17,7 @@ import { SettingsScreen } from './src/screens/Settings';
 import { TodayScreen } from './src/screens/Today';
 import { UpdateModal } from './src/UpdateModal';
 import { ErrorNote, F, Loading, message, R, Screen, ThemeProvider, Title, useColors } from './src/ui';
+import { VoiceProvider } from './src/VoiceControls';
 
 type Tab = 'today' | 'goals' | 'schedule' | 'settings';
 const TABS: Array<{ id: Tab; label: string }> = [
@@ -145,7 +146,7 @@ function Root() {
       return <FirstBriefScreen api={api} status={status} onDone={() => { setTab('today'); void reload(); }} />;
     }
     return (
-      <>
+      <VoiceProvider value={status.voice}>
         <Header onUpdate={() => setUpdating(true)} />
         <ScheduledBanner writing={refresh.writingScheduled} />
         <UpdateModal api={api} visible={updating} onClose={() => setUpdating(false)} />
@@ -156,7 +157,7 @@ function Root() {
           {tab === 'settings' ? <SettingsScreen api={api} status={status} onChanged={() => void reload()} /> : null}
         </View>
         <TabBar tab={tab} onChange={setTab} />
-      </>
+      </VoiceProvider>
     );
   };
 

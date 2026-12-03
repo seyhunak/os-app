@@ -5,6 +5,10 @@ import { createComposer, DEFAULT_ENERGY_PEAK, isEnergyPeak, type EnergyPeak, des
 import { MAIN_MODEL, PRESET } from './models';
 import type { Brief, Kind, Schedule, Store } from './db';
 import { redact } from './redact';
+import {
+  DEFAULT_PHONON_VOICE, DEFAULT_SPEECH_VOICE, DEFAULT_VOICE_LANGUAGE, DEFAULT_WHISPER_MODEL, isPhononVoice, isSpeechVoice, isVoiceLanguage, isWhisperModel, speechText, synthesize,
+  type PhononVoice, type Speech, type SpeechVoice, type VoiceLanguage, type WhisperModel,
+} from './voice';
 import { dueSchedule, nextRun } from './schedule';
 import {
   addDays, insights, isCue, isObstacleTag, isWoopResult, LIMITS, localDay, plansFromHistory, predictFromHistory, streak, suggestObstacles, suggestPlans,
@@ -27,7 +31,28 @@ export interface OsDeps {
   suggestPlans?(config: AiConfig, ctx: PlanContext): Promise<PlanSuggestion[]>;
   /** Told whenever the WOOP reminders change, so the phone can set them again. */
   onWoopChanged?(reminders: WoopReminder[]): void;
+  /** Reads text aloud with a free OpenRouter voice. Defaults to OpenRouter's /audio/speech. */
+  synthesize?(apiKey: string, text: string): Promise<Speech>;
   now?(): Date;
+}
+
+/** How you talk to OS and how it talks back. Saved on this phone. */
+export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
+  language: DEFAULT_VOICE_LANGUAGE,
+  whisperModel: DEFAULT_WHISPER_MODEL,
+  speechVoice: DEFAULT_SPEECH_VOICE,
+  phononVoice: DEFAULT_PHONON_VOICE,
+};
+
+export interface VoiceSettings {
+  /** The language Whisper listens for, or 'auto'. */
+  language: VoiceLanguage;
+  /** The Whisper model that runs on this phone. */
+  whisperModel: WhisperModel;
+  /** Who reads a brief aloud. */
+  speechVoice: SpeechVoice;
+  /** Which Phonon voice reads, when Phonon does. */
+  phononVoice: PhononVoice;
 }
 
 export type ScheduleInput = Pick<Schedule, 'kind' | 'time' | 'days' | 'timezone' | 'enabled'>;
@@ -135,6 +160,19 @@ export function createOs(deps: OsDeps) {
     now,
   });
 
+  const voice = (): VoiceSettings => {
+    const language = store.getSetting('voice_language');
+    const model = store.getSetting('whisper_model');
+    const speaker = store.getSetting('speech_voice');
+    const phonon = store.getSetting('phonon_voice');
+    return {
+      language: isVoiceLanguage(language) ? language : DEFAULT_VOICE_LANGUAGE,
+      whisperModel: isWhisperModel(model) ? model : DEFAULT_WHISPER_MODEL,
+      speechVoice: isSpeechVoice(speaker) ? speaker : DEFAULT_SPEECH_VOICE,
+      phononVoice: isPhononVoice(phonon) ? phonon : DEFAULT_PHONON_VOICE,
+    };
+  };
+
   const energyPeak = (): EnergyPeak => {
     const saved = store.getSetting('energy_peak');
     return isEnergyPeak(saved) ? saved : DEFAULT_ENERGY_PEAK;
@@ -182,6 +220,7 @@ export function createOs(deps: OsDeps) {
         model: MAIN_MODEL,
         timezone: store.getSetting('timezone'),
         energyPeak: energyPeak(),
+        voice: voice(),
         selectedToolkits: selectedToolkits(store),
         hasBriefs: store.latestBrief() !== null,
         hasSchedules: store.listSchedules().length > 0,
@@ -300,6 +339,38 @@ export function createOs(deps: OsDeps) {
       if (!isEnergyPeak(peak)) throw new OsError('Unknown energy peak');
       store.setSetting('energy_peak', peak);
       return { energyPeak: peak };
+    },
+
+    async saveVoice(change: Partial<VoiceSettings>) {
+      if (change.language !== undefined) {
+        if (!isVoiceLanguage(change.language)) throw new OsError('Unknown language');
+        store.setSetting('voice_language', change.language);
+      }
+      if (change.whisperModel !== undefined) {
+        if (!isWhisperModel(change.whisperModel)) throw new OsError('Unknown speech model');
+        store.setSetting('whisper_model', change.whisperModel);
+      }
+      if (change.speechVoice !== undefined) {
+        if (!isSpeechVoice(change.speechVoice)) throw new OsError('Unknown voice');
+        store.setSetting('speech_voice', change.speechVoice);
+      }
+      if (change.phononVoice !== undefined) {
+        if (!isPhononVoice(change.phononVoice)) throw new OsError('Unknown voice');
+        store.setSetting('phonon_voice', change.phononVoice);
+      }
+      return { voice: voice() };
+    },
+
+    /**
+     * A brief as MP3, read by a free OpenRouter voice. Throws when there's no key or no free voice
+     * could read it, so the phone can read it with its own voice instead.
+     */
+    async speak(markdown: string): Promise<Speech> {
+      const apiKey = openRouterKey();
+      if (!apiKey) throw new OsError('Add an OpenRouter key to use the free voices');
+      const text = speechText(markdown);
+      if (!text) throw new OsError('There is nothing to read');
+      return (deps.synthesize ?? ((key, t) => synthesize(key, t)))(apiKey, text);
     },
 
     async saveTimezone(timezone: string) {
