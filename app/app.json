@@ -31,6 +31,14 @@
       [
         "expo-notifications",
         {}
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "OS listens only after you tap the mic, and turns what you say into text on this phone.",
+          "recordAudioAndroid": true,
+          "enableBackgroundPlayback": false
+        }
       ]
     ],
     "scheme": "os"

@@ -1,4 +1,4 @@
-import type { Os } from './core/os';
+import type { Os, VoiceSettings } from './core/os';
 
 export type Kind = 'morning' | 'afternoon' | 'evening' | 'night';
 
@@ -17,6 +17,8 @@ export interface Status {
   timezone: string | null;
   /** When the user's energy peaks, which shapes the day plan. */
   energyPeak?: 'early' | 'standard' | 'night';
+  /** Speech to text and read-aloud settings. */
+  voice?: VoiceSettings;
   selectedToolkits: string[];
   hasBriefs: boolean;
   hasSchedules: boolean;

@@ -111,7 +111,23 @@ How it all works, including the scoring, is in [docs/woop.md](docs/woop.md).
 - **Tools:** collapses to how many tools you've selected, and starts open when none are. Tap it to expand. Inside, tools are grouped by category, with the categories and the tools in each listed A to Z. Each category shows how many of its tools you've selected, such as "code 2/5". Tick a tool to use it, and connect it through Composio if it isn't connected yet.
 - **Keys:** your Composio API key, kept in the phone's Keychain or Keystore. Once set, the section collapses to "Composio connected".
 - **Model:** your OpenRouter key, also kept in the Keychain or Keystore, and the router every AI call goes through: the `os-chat` preset with its models and rules, and the `openrouter/free` fallback. Under it is a short status: a health line, where the next request goes (the preset's main model while there's credit, else the free router), which model answered last and how, and the credit left, read from OpenRouter's `/credits`. Tap **check** to read it again. Once the key is set, the section collapses to the preset's name. See [Choosing an AI model](#choosing-an-ai-model).
+- **Voice:** the language you speak, the speech model that hears it, and who reads briefs aloud. See [Voice](#voice). Collapses to the language and model, such as "Detect · Base".
 - **Your data:** what the app stores, and the button that erases it. See [Your data](#your-data).
+
+## Voice
+
+**Dictation, on the phone.** A **dictate** button sits under the update box, each WOOP step and the weekly review note. Tap it, speak, and tap again (it stops by itself after two minutes). [Whisper](https://github.com/ggml-org/whisper.cpp), through [whisper.rn](https://github.com/mybigday/whisper.rn), turns what you said into text on the phone and adds it to the field, so your voice is never sent anywhere. Whisper's markers for silence and noise, such as `[BLANK_AUDIO]`, are dropped.
+
+- **Language.** Pick the language you speak in **Settings → Voice**, from 21 languages, or leave it on **Detect** and Whisper works it out. Picking yours is quicker and more accurate.
+- **Model.** Three multilingual Whisper models, 5-bit quantized, download once from whisper.cpp's Hugging Face repo into the app's documents: **Tiny** (32 MB, fastest), **Base** (60 MB, the default) and **Small** (190 MB, most accurate, best for languages other than English). A download lands in a `.part` file and is used only once every byte is there. Remove a model in the same place. English-only models are left out so every language works.
+- The mic records 16 kHz mono through expo-audio's PCM stream; if the phone delivers another rate it's converted first.
+
+**Reading a brief aloud.** A **listen** button sits under each brief's date. With **Free AI voice** chosen (the default), OS sends the brief, without its markdown, links, emoji and scores and capped at 4,000 characters, to OpenRouter's `/audio/speech` and plays the MP3 that comes back:
+
+1. **Fish Audio S3 Pro** (`fish-audio/s3-pro:free`), the best of OpenRouter's free text-to-speech models: the newest and most natural, it reads many languages without being told which, returns MP3 and needs no voice name.
+2. **Fish Audio S2.1 Pro Free** (`fish-audio/s2.1-pro-free:free`), if the first is busy or unavailable.
+
+HeyGen Voice Turbo, the other free model, is left out: it returns raw PCM only, and its voices are English. Each request carries `provider: {data_collection: "deny"}`, like every other AI call, so only providers that don't keep what they're sent read it. If there's no OpenRouter key or neither model answers, the phone's own voice reads it instead, in the language set above, and a note says why. Choose **This phone's voice** to always read offline and send nothing. While a free model reads, the model's id shows under the button.
 
 ## Design
 
@@ -176,6 +192,8 @@ Tools are listed here as they are in Settings: by category, A to Z.
 - **Read-only.** OS only calls read operations. It can't send, post or delete anything.
 - **Stored on your phone.** Summaries are cached in the app's SQLite database for 7 days. Briefs and your updates stay until you delete them or erase the app's data in Settings.
 - **Sent through OpenRouter, if you add a key.** Those summaries, your goals, your recent updates and the last brief's note go to OpenRouter and the model provider it picks. OS only allows providers that don't train on or store prompts for that purpose. With no key, nothing is sent.
+- **Read aloud through OpenRouter, only when you tap listen.** The brief's text goes to Fish Audio through OpenRouter, again only where it isn't kept. Choose the phone's own voice in Settings → Voice to send nothing.
+- **Your voice stays on the phone.** Dictation runs Whisper on the device. The only voice-related download is the speech model itself, from Hugging Face.
 - **Sent to Composio.** The phone's tool requests go to Composio, under your own account.
 - **Redacted.** Meeting links, passcodes and common token formats are removed before anything is stored or sent.
 
@@ -276,6 +294,8 @@ app/src/screens/  The Today, Goals, Schedule and Settings screens, and onboardin
 app/src/core/woop.ts  WOOP: weeks, streaks, predictions, plan scores, reminders and AI prompts.
 docs/             Design notes, such as docs/woop.md.
 app/src/ui.tsx    The Lumen theme: colours, fonts and shared controls.
+app/src/core/voice.ts  Voice: languages, Whisper models, audio conversion, and the free OpenRouter voices.
+app/src/speech.ts      Whisper, model downloads and playback on the phone. VoiceControls.tsx has the dictate and listen buttons.
 ```
 
 - **The brief's layout** is the template in [app/src/core/compose.ts](app/src/core/compose.ts), and [app/src/parseBrief.ts](app/src/parseBrief.ts) reads it back for the Today screen. Change both together.
@@ -312,6 +332,7 @@ Reporting a security problem? See [SECURITY.md](SECURITY.md).
 - Scheduled briefs are written when you open the app or its reminder, not in the background.
 - One WOOP a week. WOOP reminders are set for the days ahead each time the app opens, so a phone left closed for over a week gets no reminders until it's opened again.
 - Android builds haven't been tested yet. iOS has.
+- Dictation and reading aloud need a development or store build (`npm run ios`), since Whisper is a native module. They don't work in Expo Go.
 - Small models can misjudge goal status, so check it before acting. The model that wrote each brief is named when it isn't the preset's main model.
 - Focus, the day plan, scores and noise need an AI model. A plain brief, written without one, lists your goals, your sources and the last brief's note only.
 - Google Drive, Trello, Jira and GitLab haven't been tried on real accounts yet, and neither have Calendly and HubSpot with real bookings or deals. Salesforce, ClickUp, Microsoft To Do, Microsoft Teams, Zoom and Sentry are new and untested on real accounts, and Composio's default sign-in may not grant what some of them need to read, such as Teams chats or Sentry events. A tool that fails is named in the brief.
