@@ -13,7 +13,7 @@ OS reads your email, calendar and work tools through [Composio](https://composio
 
 **Fewer things. Better choices. More execution. Clear evidence.**
 
-Its **Goals** tab adds [WOOP](#goals-woop), a research-backed way to turn one weekly wish into an if-then plan in under five minutes, with AI that predicts what will get in your way and reminds you when it usually does.
+Its **Goals** tab holds your [Weekly Big 3](#goals-weekly-big-3): up to three things you want done this week, ticked off as you finish them.
 
 ## Architecture
 
@@ -22,9 +22,9 @@ Its **Goals** tab adds [WOOP](#goals-woop), a research-backed way to turn one we
 ┌──────────────────────────────────────────┐
 │ Expo app (app/)                          │
 │ - Keychain / Keystore: your Composio key │      ┌──────────────────────────┐
-│ - SQLite: briefs, ledger, goals, WOOPs,  │ ───▶ │ Composio: your tools,    │
+│ - SQLite: briefs, ledger, weekly goals,  │ ───▶ │ Composio: your tools,    │
 │   schedules, 7-day pull cache            │ HTTPS│ read-only                │
-│ - local reminders: briefs and WOOP plans │      ├──────────────────────────┤
+│ - local reminders: briefs and goals      │      ├──────────────────────────┤
 │ - brief rules, collectors, ranking       │ ───▶ │ One-time downloads:      │
 │ - Gemma 3 4B (llama.rn): writes briefs   │ once │ Gemma (Ollama registry), │
 │ - Phonon: reads briefs aloud (iOS)       │      │ Phonon (GitHub)          │
@@ -32,7 +32,7 @@ Its **Goals** tab adds [WOOP](#goals-woop), a research-backed way to turn one we
 ```
 
 - **Everything is on the phone.** The app holds your Composio key in the system keychain and keeps its data in SQLite on the device. Its core (`app/src/core/`) reads your tools, writes briefs and keeps the once-a-day budget.
-- **The AI runs on the phone too.** Briefs and WOOP suggestions are written by Gemma 3 4B, running on the phone's GPU. Nothing you read or write goes to an AI service. See [The AI model](#the-ai-model).
+- **The AI runs on the phone too.** Briefs are written by Gemma 3 4B, running on the phone's GPU. Nothing you read or write goes to an AI service. See [The AI model](#the-ai-model).
 - **One service, over HTTPS.** The phone calls Composio's REST API to read your tools. The only other connections are the one-time model downloads: Gemma from Ollama's registry, and the Phonon voice from GitHub.
 - **Schedules use reminders.** A phone can't run a job at an exact time, so at each scheduled time you get a notification, and the brief is written when you open it or the app. See [Schedules](#schedules).
 
@@ -40,8 +40,8 @@ Its **Goals** tab adds [WOOP](#goals-woop), a research-backed way to turn one we
 
 1. **Authorize Composio.** The app opens Composio in your browser, and you paste your API key once. Composio has no sign-in that can hand a key to an app. It handles sign-in to your tools, so OS never sees those passwords.
 2. **Choose your tools.** 23 tools in 8 categories, from Gmail and Google Calendar to Jira, Salesforce and Hacker News (see [What gets read](#what-gets-read-and-where-it-goes)). Only the tools you select are read; the rest are skipped, even if they're connected in Composio.
-3. **Get a brief.** An AI model picks the 3 things to do first, scores each item against this week's goal, set in the Goals tab, and drops the noise. The model runs on your phone, so download it once in Settings → Model or at the end of onboarding (2.5 GB).
-4. **Set your goal.** In the Goals tab, write this week's WOOP: a wish, its best outcome, the obstacle inside you, and an if-then plan. Every brief ranks against it.
+3. **Get a brief.** An AI model picks the 3 things to do first, scores each item against this week's goals, set in the Goals tab, and drops the noise. The model runs on your phone, so download it once in Settings → Model or at the end of onboarding (2.5 GB).
+4. **Set your Big 3.** In the Goals tab, write up to three things you want done this week. Every brief ranks against them.
 5. **Choose a schedule.** Pick morning, afternoon, evening or night briefs, the time and the days. At that time the phone reminds you, and the brief is written when you open it.
 
 ## What a brief looks like
@@ -81,32 +81,19 @@ Tap **Update** at the top of the app any time to log what you've done. Updates g
 - **Earlier briefs** lists the ones before it. Tap one to read it, swipe one left to delete it, or use **delete all**, which keeps the brief you're reading.
 - **Update**, at the top of every screen, logs what you've done.
 
-## Goals (WOOP)
+## Goals (Weekly Big 3)
 
-The Goals tab is for one wish a week, set with **WOOP**: Wish, Outcome, Obstacle, Plan, from Gabriele Oettingen's research on mental contrasting. Picturing success alone tends to sap the drive to act. Picturing it, then naming the obstacle inside you, then deciding what you'll do when it shows up, is what moves people.
+The Goals tab holds up to three things you want done this week, one line each. That's the whole method: name them on Monday, tick them off as you go.
 
-1. **Wish:** one specific goal for this week.
-2. **Outcome:** picture the best result, with a 30-second countdown.
-3. **Obstacle:** name what inside you will get in the way, such as fatigue or distraction. It's the loudest step, because it's the one people skip, and you can't save without it.
-4. **Plan:** the app writes "If [obstacle], then I will…" and you finish it.
+- **Set them in seconds.** Three lines; the return key moves to the next. Two or one is fine too. Tap **edit** to change them during the week; a goal you keep stays done.
+- **Tick them off.** Tap a goal to mark it done, tap again to open it.
+- **Carry over.** Goals left open last week are offered at the top of the tab, one tap to bring them into this week, up to three in all.
+- **Past weeks.** Each week is listed with what got done, such as 2/3.
+- **Two reminders, on the phone only.** Friday at 16:00, the goals still open this week. Monday at 09:00, a nudge to set the new week's, once you've set a Big 3 before. Tapping either opens the Goals tab.
 
-The flow is always dark, one field per screen, and a clock counts up to five minutes. Then:
+**The Goals tab is the only place for goals.** Every brief ranks your day against this week's open goals and names each by its wording; goals you've ticked off are marked done, so briefs stop planning work for them. With no goals this week, briefs say so and can't rank anything.
 
-- **Daily check-in.** Did you move the wish forward? Did the obstacle show up? Did you follow your plan? A week strip shows each day.
-- **Streaks.** Weeks in a row with a WOOP, your best run, and days in a row with a check-in.
-- **Weekly review.** From Friday, mark the week achieved, partly or missed. Past weeks show how often their plan held, next to your top obstacle and best plan.
-
-Once the model is on the phone, it helps at two steps. Without it, the same suggestions come from your own history, worked out in code:
-
-- **Smart obstacle prediction.** Ranks the obstacles that showed up most in past weeks, recent ones first, and the ones your recent updates mention.
-- **Plan optimization.** Suggests stronger if-then actions, ranked by how often past plans were used when their obstacle showed up.
-- **Contextual reminders.** Your if-then plan arrives as a notification at the time the obstacle tends to hit, such as the evening for fatigue, shifted by your energy peak. A review reminder comes on Sunday evening, and a nudge to set next week's WOOP on Monday morning.
-
-**The Goals tab is the only place for goals.** Every brief ranks against this week's WOOP: its wish is the goal, and when its obstacle usually shows up during the day, the day plan puts your if-then action there. With no WOOP this week, briefs say so and can't rank anything.
-
-**Goals from before WOOP.** The OKRs Settings used to keep, and goals pasted at onboarding, move to the Goals tab once, as **saved wishes**: each OKR becomes its objective, and pasted notes become one wish per line. The WOOP flow offers them as one-tap picks for the week's wish, and you can remove them from the Goals tab. Briefs no longer read them.
-
-How it all works, including the scoring, is in [docs/woop.md](docs/woop.md).
+**Goals from before.** The OKRs Settings used to keep, goals pasted at onboarding, and wishes saved for WOOP (which the Goals tab used before) move to the Goals tab once, as **saved goals**: each OKR becomes its objective, and pasted notes become one goal per line. The editor offers them as one-tap picks, and you can remove them from the Goals tab. Weeks set with WOOP become weeks of one goal, the wish, done if the week was reviewed as achieved.
 
 ## Settings
 
@@ -127,7 +114,7 @@ How it all works, including the scoring, is in [docs/woop.md](docs/woop.md).
 - **No fallback voice.** If Phonon isn't downloaded, the listen button says to download it.
 - **iOS only.** Android has no read-aloud for now. Briefs still work there.
 
-There's no dictation. Type your updates and WOOP steps, or use your keyboard's own dictation.
+There's no dictation. Type your updates and goals, or use your keyboard's own dictation.
 
 ## Design
 
@@ -230,7 +217,7 @@ Each schedule has a kind (morning, afternoon, evening or night), a time and the 
 
 ## The AI model
 
-Your briefs and the WOOP suggestions (obstacle predictions and stronger plans) are written by a model that runs on your phone. Nothing you read or write goes to an AI service, and there's no key, account or bill. OS is meant to stay usable for open-source developers and users, with no paid service needed for the AI. (Earlier versions used OpenRouter; an old key saved on the phone is deleted on startup.)
+Your briefs are written by a model that runs on your phone. Nothing you read or write goes to an AI service, and there's no key, account or bill. OS is meant to stay usable for open-source developers and users, with no paid service needed for the AI. (Earlier versions used OpenRouter; an old key saved on the phone is deleted on startup.)
 
 | | |
 |---|---|
@@ -258,8 +245,6 @@ How a brief is written:
 2. **Loads it,** if it isn't loaded already, then writes the brief on the phone.
 3. **Otherwise no brief.** If the model fails, the brief isn't written, and the progress sheet says why, such as "the model couldn't be loaded" (remove it and download it again) or "the phone ran out of memory for the model" (close other apps and try again).
 
-The WOOP suggestions use the same model. Without it, they come from your own history instead.
-
 The code is in [app/src/core/models.ts](app/src/core/models.ts), [app/src/core/compose.ts](app/src/core/compose.ts) and [app/src/llm.ts](app/src/llm.ts).
 
 ## Offline
@@ -271,7 +256,7 @@ Everything you've saved is on the phone, so your briefs, updates, goals and sche
 
 ## Your data
 
-Settings → Your data → "Erase everything on this phone" removes your key, both models, goals, WOOPs and check-ins, updates, briefs and schedules from the device, and cancels its reminders. Your tool connections stay in your Composio account. Manage those at [composio.dev](https://composio.dev).
+Settings → Your data → "Erase everything on this phone" removes your key, both models, goals, updates, briefs and schedules from the device, and cancels its reminders. Your tool connections stay in your Composio account. Manage those at [composio.dev](https://composio.dev).
 
 ## Project layout
 
@@ -279,10 +264,9 @@ Settings → Your data → "Erase everything on this phone" removes your key, bo
 app/              Expo app for iOS and Android.
 app/src/core/     What runs a brief: the SQLite store, collectors, Composio calls, prompts and schedules. No AI network calls.
 app/src/core/models.ts   The on-device model's definition and Gemma's prompt format.
-app/src/core/compose.ts  Brief prompts, the composer and askSmall for WOOP suggestions.
+app/src/core/compose.ts  Brief prompts and the composer.
 app/src/screens/  The Today, Goals, Schedule and Settings screens, and onboarding.
-app/src/core/woop.ts  WOOP: weeks, streaks, predictions, plan scores, reminders and AI prompts.
-docs/             Design notes, such as docs/woop.md.
+app/src/core/big3.ts  The Weekly Big 3: weeks, the goals a brief reads, and goal reminders.
 app/src/ui.tsx    The Lumen theme: colours, fonts and shared controls.
 app/src/llm.ts    The model's download, storage and llama.rn runtime, and shared download state.
 app/src/ModelDownload.tsx  The model download, in Settings and onboarding.
@@ -322,7 +306,7 @@ Reporting a security problem? See [SECURITY.md](SECURITY.md).
 - One person per phone. Briefs don't sync between devices.
 - No web app. A browser has no safe place to keep your API keys.
 - Scheduled briefs are written when you open the app or its reminder, not in the background.
-- One WOOP a week. WOOP reminders are set for the days ahead each time the app opens, so a phone left closed for over a week gets no reminders until it's opened again.
+- Up to three goals a week. Goal reminders are set for the days ahead each time the app opens, so a phone left closed for over a week gets no reminders until it's opened again.
 - Android builds haven't been tested yet. iOS has.
 - The app needs a development or store build (`npm run ios`), since the model and the voice are native modules. It doesn't work in Expo Go.
 - A brief takes a minute or two on the phone. The model needs about 3 GB of memory while it writes, so it wants a phone with 6 GB of RAM or more.

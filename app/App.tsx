@@ -116,11 +116,11 @@ function Root() {
     const appState = AppState.addEventListener('change', (next) => {
       if (next !== 'active') return;
       void runDue();
-      // WOOP reminders are one-off dates, so they're set again for the days ahead.
-      api.syncWoopReminders();
+      // Goal reminders are one-off dates, so they're set again for the days ahead.
+      api.syncGoalReminders();
     });
     const tapped = Notifications.addNotificationResponseReceivedListener((response) => {
-      if (response.notification.request.content.data?.woop === true) setTab('goals');
+      if (response.notification.request.content.data?.goals === true) setTab('goals');
       else void runDue();
     });
     return () => {

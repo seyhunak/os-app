@@ -1,17 +1,15 @@
 import { BriefService, selectedToolkits } from './briefs';
 import { TOOLKITS, toolkitBySlug } from './collectors';
 import type { ComposioGateway, ConnectedAccount } from './composio';
-import { createComposer, DEFAULT_ENERGY_PEAK, isEnergyPeak, type EnergyPeak, describeComposeError, type AiConfig, type Composer, type LocalModel, type OnProgress } from './compose';
+import { createComposer, DEFAULT_ENERGY_PEAK, isEnergyPeak, type EnergyPeak, type AiConfig, type Composer, type LocalModel, type OnProgress } from './compose';
 import { LOCAL_MODEL } from './models';
 import type { Brief, Kind, Schedule, Store } from './db';
 import { redact } from './redact';
 import { DEFAULT_PHONON_VOICE, isPhononVoice, type PhononVoice } from './voice';
 import { dueSchedule, nextRun } from './schedule';
 import {
-  addDays, insights, isCue, isObstacleTag, isWoopResult, LIMITS, localDay, plansFromHistory, predictFromHistory, streak, suggestObstacles, suggestPlans,
-  summarize, weekStartOf, woopReminders, type CheckIn, type ObstacleContext, type ObstacleSuggestion, type PlanContext, type PlanSuggestion,
-  MAX_WISHES, wishesFromGoals, type WoopInput, type WoopReminder, type WoopResult,
-} from './woop';
+  addDays, cleanGoals, GOAL_LIMIT, goalReminders, localDay, MAX_GOALS, MAX_SAVED, savedFromOldGoals, weekStartOf, type Goal, type GoalReminder,
+} from './big3';
 
 export interface OsDeps {
   store: Store;
@@ -21,12 +19,8 @@ export interface OsDeps {
   createComposer?(config: AiConfig): Composer;
   /** Told whenever schedules change, so the phone can set its reminders again. */
   onSchedulesChanged?(schedules: Schedule[]): void;
-  /** Predicts this week's obstacles. Defaults to the model on this phone. */
-  suggestObstacles?(config: AiConfig, ctx: ObstacleContext): Promise<ObstacleSuggestion[]>;
-  /** Writes stronger if-then plans. Defaults to the model on this phone. */
-  suggestPlans?(config: AiConfig, ctx: PlanContext): Promise<PlanSuggestion[]>;
-  /** Told whenever the WOOP reminders change, so the phone can set them again. */
-  onWoopChanged?(reminders: WoopReminder[]): void;
+  /** Told whenever the goal reminders change, so the phone can set them again. */
+  onGoalsChanged?(reminders: GoalReminder[]): void;
   now?(): Date;
 }
 
@@ -105,21 +99,24 @@ export function createOs(deps: OsDeps) {
     return list;
   };
   const forgetAccounts = () => store.deleteSetting('accounts_cache');
-  const savedWishes = (): string[] => JSON.parse(store.getSetting('woop_wishes') ?? '[]') as string[];
+  const savedGoals = (): string[] => JSON.parse(store.getSetting('saved_goals') ?? '[]') as string[];
   /**
-   * Goals from before WOOP, the OKRs Settings kept or notes pasted at onboarding, become saved
-   * wishes once, and stop being read by briefs. The weekly WOOP is the only goal now.
+   * Goals from before the Big 3, the OKRs Settings kept, notes pasted at onboarding and wishes
+   * saved for WOOP, become saved goals once, offered as one-tap picks.
    */
   const moveOldGoals = () => {
     const list = store.getSetting('goals_list');
     const legacy = store.getSetting('goals');
-    if (list === null && legacy === null) return;
+    const wishes = store.getSetting('woop_wishes');
+    if (list === null && legacy === null && wishes === null) return;
     const old = list ? (JSON.parse(list) as string[]) : legacy?.trim() ? [legacy] : [];
-    const merged = [...new Map([...savedWishes(), ...wishesFromGoals(old)].map((w) => [w.toLowerCase(), w])).values()].slice(0, MAX_WISHES);
+    const fromWoop = wishes ? (JSON.parse(wishes) as string[]) : [];
+    const merged = [...new Map([...savedGoals(), ...fromWoop, ...savedFromOldGoals(old)].map((w) => [w.toLowerCase(), w])).values()].slice(0, MAX_SAVED);
     store.transaction(() => {
-      store.setSetting('woop_wishes', JSON.stringify(merged));
+      store.setSetting('saved_goals', JSON.stringify(merged));
       store.deleteSetting('goals_list');
       store.deleteSetting('goals');
+      store.deleteSetting('woop_wishes');
     });
   };
   moveOldGoals();
@@ -145,32 +142,12 @@ export function createOs(deps: OsDeps) {
     const saved = store.getSetting('energy_peak');
     return isEnergyPeak(saved) ? saved : DEFAULT_ENERGY_PEAK;
   };
-  /** Every past and present week, newest first, with its check-ins. */
-  const woopHistory = () => {
-    const woops = store.listWoops();
-    const checkIns = store.listCheckIns(woops.map((w) => w.id));
-    return { woops, checkIns, summaries: woops.map((w) => summarize(w, checkIns)) };
-  };
-  const currentWoop = () => store.woopForWeek(weekStartOf(now()));
-  const woopChanged = () => deps.onWoopChanged?.(woopReminders(currentWoop(), energyPeak(), now(), store.listWoops(1).length > 0));
-  const recentUpdates = () => store.listLedger(20, new Date(now().getTime() - 14 * 86_400_000).toISOString()).map((e) => e.text);
-  const checkWoop = (input: WoopInput): WoopInput => {
-    const clean = (text: unknown, max: number, name: string, required = true) => {
-      const value = typeof text === 'string' ? text.replace(/\s+/g, ' ').trim() : '';
-      if (required && !value) throw new OsError(`Write your ${name} first`);
-      if (value.length > max) throw new OsError(`Keep your ${name} under ${max} characters`);
-      return value;
-    };
-    if (!isObstacleTag(input.obstacleTag)) throw new OsError('Choose what kind of obstacle it is');
-    if (!isCue(input.cue)) throw new OsError('Choose when it usually shows up');
-    return {
-      wish: clean(input.wish, LIMITS.wish, 'wish'),
-      outcome: clean(input.outcome, LIMITS.outcome, 'outcome', false),
-      obstacle: clean(input.obstacle, LIMITS.obstacle, 'obstacle'),
-      obstacleTag: input.obstacleTag,
-      cue: input.cue,
-      plan: clean(input.plan, LIMITS.plan, 'plan'),
-    };
+  const thisWeek = () => weekStartOf(now());
+  const goalsChanged = () => deps.onGoalsChanged?.(goalReminders(store.listGoals(thisWeek()), now(), store.hasAnyGoals()));
+  /** Last week's goals that weren't done and aren't on this week's list yet. */
+  const carryable = (current: Goal[]) => {
+    const taken = new Set(current.map((g) => g.text.toLowerCase()));
+    return store.listGoals(addDays(thisWeek(), -7)).filter((g) => !g.doneAt && !taken.has(g.text.toLowerCase()));
   };
 
   const schedulesChanged = () => deps.onSchedulesChanged?.(store.listSchedules());
@@ -259,15 +236,15 @@ export function createOs(deps: OsDeps) {
       }
     },
 
-    /** Wishes saved from your old goals, offered as one-tap picks when you start a WOOP. */
-    async wishes() {
-      return { wishes: savedWishes() };
+    /** Goals saved from before, offered as one-tap picks when you set your Big 3. */
+    async savedGoals() {
+      return { saved: savedGoals() };
     },
-    async removeWish(index: number) {
-      const list = savedWishes();
-      if (list[index] === undefined) throw new OsError('Wish not found');
-      store.setSetting('woop_wishes', JSON.stringify(list.filter((_, i) => i !== index)));
-      return { wishes: savedWishes() };
+    async removeSavedGoal(index: number) {
+      const list = savedGoals();
+      if (list[index] === undefined) throw new OsError('Saved goal not found');
+      store.setSetting('saved_goals', JSON.stringify(list.filter((_, i) => i !== index)));
+      return { saved: savedGoals() };
     },
 
     async saveEnergyPeak(peak: EnergyPeak) {
@@ -353,96 +330,52 @@ export function createOs(deps: OsDeps) {
       }
     },
 
-    /** This week's WOOP with its check-ins, the weeks before it, your streak and what history shows. */
-    async woop() {
-      const { woops, checkIns, summaries } = woopHistory();
-      const week = weekStartOf(now());
-      const current = summaries.find((s) => s.woop.weekStart === week) ?? null;
-      const past = summaries.filter((s) => s.woop.weekStart < week);
-      // Last week's review is still open early in the new week, since that's when people do it.
-      const unreviewed = past.find((s) => !s.woop.result && s.woop.weekStart === addDays(week, -7));
+    /** This week's Big 3, last week's unfinished goals you can carry over, and the weeks before. */
+    async goals() {
+      const week = thisWeek();
+      const current = store.listGoals(week);
+      const past = new Map<string, Goal[]>();
+      for (const g of store.listPastGoals(week)) past.set(g.weekStart, [...(past.get(g.weekStart) ?? []), g]);
       return {
         weekStart: week,
         today: localDay(now()),
-        current,
-        unreviewed: unreviewed ?? null,
-        past,
-        streak: streak(woops, checkIns, now()),
-        insights: insights(summaries),
+        goals: current,
+        carryOver: carryable(current),
+        past: [...past].map(([weekStart, goals]) => ({ weekStart, goals })),
       };
     },
-    /** Saves this week's WOOP, or edits it. Its check-ins stay. */
-    async saveWoop(input: WoopInput) {
-      const woop = store.saveWoop(weekStartOf(now()), checkWoop(input), now());
-      woopChanged();
-      return woop;
+    /** Sets this week's Big 3, in order. A goal kept from before stays done if it was. */
+    async saveGoals(texts: string[]) {
+      const goals = cleanGoals(texts);
+      if (!goals.length) throw new OsError('Write at least one goal');
+      if (goals.length > MAX_GOALS) throw new OsError(`Keep it to ${MAX_GOALS} goals`);
+      if (goals.some((g) => g.length > GOAL_LIMIT)) throw new OsError(`Keep each goal under ${GOAL_LIMIT} characters`);
+      const saved = store.setGoals(thisWeek(), goals, now());
+      goalsChanged();
+      return { goals: saved };
     },
-    async deleteWoop(id: number) {
-      if (!store.deleteWoop(id)) throw new OsError('WOOP not found');
-      woopChanged();
-      return { ok: true };
+    /** Ticks a goal off, or opens it again. */
+    async setGoalDone(id: number, done: boolean) {
+      if (!store.setGoalDone(id, done, now())) throw new OsError('Goal not found');
+      goalsChanged();
+      return store.getGoal(id)!;
     },
-    /** Today's check-in. A day can be changed until the week ends. */
-    async checkIn(input: Omit<CheckIn, 'date'> & { date?: string }) {
-      const woop = store.getWoop(input.woopId);
-      if (!woop) throw new OsError('WOOP not found');
-      const date = input.date ?? localDay(now());
-      if (date < woop.weekStart || date > addDays(woop.weekStart, 6) || date > localDay(now())) {
-        throw new OsError('Check in on a day of that week, up to today');
-      }
-      store.saveCheckIn({ woopId: woop.id, date, progressed: Boolean(input.progressed), obstacleHit: Boolean(input.obstacleHit), planUsed: Boolean(input.planUsed) });
-      return summarize(woop, store.listCheckIns([woop.id]));
+    /** Adds last week's unfinished goals to this week, up to three in all. */
+    async carryOver() {
+      const current = store.listGoals(thisWeek());
+      const texts = [...current.map((g) => g.text), ...carryable(current).map((g) => g.text)].slice(0, MAX_GOALS);
+      const saved = store.setGoals(thisWeek(), texts, now());
+      goalsChanged();
+      return { goals: saved };
     },
-    async reviewWoop(id: number, result: WoopResult, note = '') {
-      if (!isWoopResult(result)) throw new OsError('Choose achieved, partly or missed');
-      const text = note.trim();
-      if (text.length > LIMITS.note) throw new OsError(`Keep the note under ${LIMITS.note} characters`);
-      if (!store.reviewWoop(id, result, text ? redact(text) : null, now())) throw new OsError('WOOP not found');
-      woopChanged();
-      return store.getWoop(id)!;
-    },
-    /**
-     * The likeliest inner obstacles to this wish. The AI reads your past weeks and updates; without
-     * a key, or when it fails, the ranking comes from history alone.
-     */
-    async predictObstacles(wish: string): Promise<{ suggestions: ObstacleSuggestion[]; source: 'ai' | 'history'; note: string | null }> {
-      const history = woopHistory().summaries.filter((s) => s.woop.weekStart < weekStartOf(now()));
-      const updates = recentUpdates();
-      const fromHistory = predictFromHistory(history, updates, energyPeak(), now());
-      const config = aiConfig();
-      if (!config || !wish.trim()) return { suggestions: fromHistory, source: 'history', note: config ? null : `Download ${LOCAL_MODEL.name} in Settings for AI predictions.` };
-      try {
-        const ai = await (deps.suggestObstacles ?? suggestObstacles)(config, { wish: wish.trim().slice(0, LIMITS.wish), peak: energyPeak(), history, updates: updates.map(redact), fromHistory });
-        return { suggestions: ai, source: 'ai', note: null };
-      } catch (error) {
-        return { suggestions: fromHistory, source: 'history', note: `AI predictions failed (${describeComposeError(error)}), so these come from your history.` };
-      }
-    },
-    /** Stronger "then I will…" actions, ranked by how past plans held up when the obstacle showed up. */
-    async optimizePlan(input: Omit<PlanContext, 'history'>): Promise<{ suggestions: PlanSuggestion[]; source: 'ai' | 'history'; note: string | null }> {
-      if (!isObstacleTag(input.tag)) throw new OsError('Choose what kind of obstacle it is');
-      const history = woopHistory().summaries.filter((s) => s.woop.weekStart < weekStartOf(now()));
-      const fromHistory = plansFromHistory(history, input.tag);
-      const config = aiConfig();
-      if (!config) return { suggestions: fromHistory, source: 'history', note: `Download ${LOCAL_MODEL.name} in Settings for AI plans.` };
-      try {
-        const ai = await (deps.suggestPlans ?? suggestPlans)(config, { ...input, history });
-        // A plan you've tested keeps its record, and the best proven one stays on the list.
-        const proven = fromHistory.filter((p) => p.rate !== null);
-        const merged = [...proven.slice(0, 1), ...ai.map((p) => proven.find((h) => h.plan.toLowerCase() === p.plan.toLowerCase()) ?? p)];
-        return { suggestions: [...new Map(merged.map((p) => [p.plan.toLowerCase(), p])).values()].slice(0, 3), source: 'ai', note: null };
-      } catch (error) {
-        return { suggestions: fromHistory, source: 'history', note: `AI plans failed (${describeComposeError(error)}), so these come from your history.` };
-      }
-    },
-    /** Sets the WOOP reminders again, such as when the app opens, since they run out at the week's end. */
-    syncWoopReminders: () => woopChanged(),
+    /** Sets the goal reminders again, such as when the app opens, since they're one-off dates. */
+    syncGoalReminders: () => goalsChanged(),
 
-    /** Erases keys, goals, updates, briefs, schedules and WOOPs from this phone, and its reminders. */
+    /** Erases keys, goals, updates, briefs and schedules from this phone, and its reminders. */
     async eraseEverything() {
       store.eraseAll();
       schedulesChanged();
-      woopChanged();
+      goalsChanged();
       return { ok: true };
     },
 

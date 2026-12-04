@@ -1,4 +1,4 @@
-import type { CheckIn, Woop, WoopInput, WoopResult } from './woop';
+import type { Goal } from './big3';
 
 export type Kind = 'morning' | 'afternoon' | 'evening' | 'night';
 
@@ -92,14 +92,26 @@ export class Store {
       CREATE TABLE IF NOT EXISTS schedules (
         id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, time TEXT NOT NULL, days TEXT NOT NULL,
         timezone TEXT NOT NULL, enabled INTEGER NOT NULL, last_run_at TEXT, last_status TEXT);
-      CREATE TABLE IF NOT EXISTS woops (
-        id INTEGER PRIMARY KEY AUTOINCREMENT, week_start TEXT NOT NULL UNIQUE, wish TEXT NOT NULL,
-        outcome TEXT NOT NULL, obstacle TEXT NOT NULL, obstacle_tag TEXT NOT NULL, cue TEXT NOT NULL,
-        plan TEXT NOT NULL, created_at TEXT NOT NULL, result TEXT, review_note TEXT, reviewed_at TEXT);
-      CREATE TABLE IF NOT EXISTS woop_checkins (
-        woop_id INTEGER NOT NULL, date TEXT NOT NULL, progressed INTEGER NOT NULL,
-        obstacle_hit INTEGER NOT NULL, plan_used INTEGER NOT NULL, PRIMARY KEY (woop_id, date));
+      CREATE TABLE IF NOT EXISTS goals (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, week_start TEXT NOT NULL, position INTEGER NOT NULL,
+        text TEXT NOT NULL, done_at TEXT, created_at TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS goals_week ON goals (week_start, position);
     `);
+    this.moveWoops();
+  }
+
+  /**
+   * Weekly goals used to be WOOPs. Each week's wish becomes that week's first goal, done when the
+   * week was reviewed as achieved, and the WOOP tables go.
+   */
+  private moveWoops(): void {
+    if (!this.db.get("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'woops'")) return;
+    this.transaction(() => {
+      this.db.run(`INSERT INTO goals (week_start, position, text, done_at, created_at)
+        SELECT week_start, 0, wish, CASE WHEN result = 'achieved' THEN COALESCE(reviewed_at, created_at) END, created_at FROM woops
+        WHERE week_start NOT IN (SELECT week_start FROM goals)`);
+      this.db.exec('DROP TABLE woops; DROP TABLE IF EXISTS woop_checkins;');
+    });
   }
 
   getSetting(key: string): string | null {
@@ -216,55 +228,46 @@ export class Store {
     this.db.run('UPDATE schedules SET last_run_at = ?, last_status = ? WHERE id = ?', now.toISOString(), status, id);
   }
 
-  /** One WOOP a week. Saving it again for the same week edits it and keeps its check-ins. */
-  saveWoop(weekStart: string, w: WoopInput, now = new Date()): Woop {
-    this.db.run(`INSERT INTO woops (week_start, wish, outcome, obstacle, obstacle_tag, cue, plan, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(week_start) DO UPDATE SET wish = excluded.wish, outcome = excluded.outcome, obstacle = excluded.obstacle,
-        obstacle_tag = excluded.obstacle_tag, cue = excluded.cue, plan = excluded.plan`,
-    weekStart, w.wish, w.outcome, w.obstacle, w.obstacleTag, w.cue, w.plan, now.toISOString());
-    return this.woopForWeek(weekStart)!;
+  /** This week's goals, or any week's, in the order they were written. */
+  listGoals(weekStart: string): Goal[] {
+    return this.db.all('SELECT * FROM goals WHERE week_start = ? ORDER BY position, id', weekStart).map(toGoal);
   }
 
-  woopForWeek(weekStart: string): Woop | null {
-    const row = this.db.get('SELECT * FROM woops WHERE week_start = ?', weekStart);
-    return row ? toWoop(row) : null;
+  /** Weeks before `weekStart` that have goals, newest first. */
+  listPastGoals(weekStart: string, weeks = 12): Goal[] {
+    return this.db.all(`SELECT * FROM goals WHERE week_start IN (
+      SELECT DISTINCT week_start FROM goals WHERE week_start < ? ORDER BY week_start DESC LIMIT ?)
+      ORDER BY week_start DESC, position, id`, weekStart, weeks).map(toGoal);
   }
 
-  getWoop(id: number): Woop | null {
-    const row = this.db.get('SELECT * FROM woops WHERE id = ?', id);
-    return row ? toWoop(row) : null;
+  hasAnyGoals(): boolean {
+    return this.db.get('SELECT 1 AS one FROM goals LIMIT 1') !== null;
   }
 
-  /** Newest week first. */
-  listWoops(limit = 52): Woop[] {
-    return this.db.all('SELECT * FROM woops ORDER BY week_start DESC LIMIT ?', limit).map(toWoop);
+  getGoal(id: number): Goal | null {
+    const row = this.db.get('SELECT * FROM goals WHERE id = ?', id);
+    return row ? toGoal(row) : null;
   }
 
-  reviewWoop(id: number, result: WoopResult, note: string | null, now = new Date()): boolean {
-    return this.db.run('UPDATE woops SET result = ?, review_note = ?, reviewed_at = ? WHERE id = ?', result, note, now.toISOString(), id).changes > 0;
+  /**
+   * Replaces a week's goals with these, in order. A goal written the same way as before keeps
+   * whether it's done.
+   */
+  setGoals(weekStart: string, texts: string[], now = new Date()): Goal[] {
+    const before = new Map(this.listGoals(weekStart).map((g) => [g.text.toLowerCase(), g]));
+    this.transaction(() => {
+      this.db.run('DELETE FROM goals WHERE week_start = ?', weekStart);
+      texts.forEach((text, position) => {
+        const kept = before.get(text.toLowerCase());
+        this.db.run('INSERT INTO goals (week_start, position, text, done_at, created_at) VALUES (?, ?, ?, ?, ?)',
+          weekStart, position, text, kept?.doneAt ?? null, kept?.createdAt ?? now.toISOString());
+      });
+    });
+    return this.listGoals(weekStart);
   }
 
-  deleteWoop(id: number): boolean {
-    this.db.run('DELETE FROM woop_checkins WHERE woop_id = ?', id);
-    return this.db.run('DELETE FROM woops WHERE id = ?', id).changes > 0;
-  }
-
-  /** One check-in a day. Checking in again that day replaces it. */
-  saveCheckIn(c: CheckIn): void {
-    this.db.run(`INSERT INTO woop_checkins (woop_id, date, progressed, obstacle_hit, plan_used) VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT(woop_id, date) DO UPDATE SET progressed = excluded.progressed, obstacle_hit = excluded.obstacle_hit, plan_used = excluded.plan_used`,
-    c.woopId, c.date, c.progressed ? 1 : 0, c.obstacleHit ? 1 : 0, c.obstacleHit && c.planUsed ? 1 : 0);
-  }
-
-  listCheckIns(woopIds: number[]): CheckIn[] {
-    if (!woopIds.length) return [];
-    return this.db.all(`SELECT * FROM woop_checkins WHERE woop_id IN (${woopIds.map(() => '?').join(', ')}) ORDER BY date`, ...woopIds).map((row) => ({
-      woopId: Number(row.woop_id),
-      date: String(row.date),
-      progressed: row.progressed === 1,
-      obstacleHit: row.obstacle_hit === 1,
-      planUsed: row.plan_used === 1,
-    }));
+  setGoalDone(id: number, done: boolean, now = new Date()): boolean {
+    return this.db.run('UPDATE goals SET done_at = ? WHERE id = ?', done ? now.toISOString() : null, id).changes > 0;
   }
 
   /** Copies a brief over from the old server setup, keeping its original time. */
@@ -275,7 +278,7 @@ export class Store {
 
   /** Removes everything OS keeps on this phone: every table's rows and both keys. */
   eraseAll(): void {
-    this.db.exec('DELETE FROM settings; DELETE FROM pulls; DELETE FROM briefs; DELETE FROM ledger; DELETE FROM schedules; DELETE FROM woops; DELETE FROM woop_checkins;');
+    this.db.exec('DELETE FROM settings; DELETE FROM pulls; DELETE FROM briefs; DELETE FROM ledger; DELETE FROM schedules; DELETE FROM goals;');
     this.secrets.delete('composio');
     this.secrets.delete('openrouter');
     // Erasing means starting over, not importing the old copy again.
@@ -320,19 +323,13 @@ function toSchedule(row: Row): Schedule {
   };
 }
 
-function toWoop(row: Row): Woop {
+function toGoal(row: Row): Goal {
   return {
     id: Number(row.id),
     weekStart: String(row.week_start),
-    wish: String(row.wish),
-    outcome: String(row.outcome),
-    obstacle: String(row.obstacle),
-    obstacleTag: row.obstacle_tag as Woop['obstacleTag'],
-    cue: row.cue as Woop['cue'],
-    plan: String(row.plan),
+    position: Number(row.position),
+    text: String(row.text),
+    doneAt: (row.done_at as string | null) ?? null,
     createdAt: String(row.created_at),
-    result: (row.result as WoopResult | null) ?? null,
-    reviewNote: (row.review_note as string | null) ?? null,
-    reviewedAt: (row.reviewed_at as string | null) ?? null,
   };
 }

@@ -65,7 +65,7 @@ cd app && npx expo run:android --variant release
 
 1. **Composio.** Paste your Composio API key. It's checked with Composio, then kept in the phone's Keychain or Keystore.
 2. **Tools.** Choose what your brief reads, and connect each tool through Composio. Tools are grouped by category, A to Z, and only the ones you tick are read.
-3. **First brief.** Download Gemma 3 4B, the model that writes your briefs on the phone (2.5 GB). Keep the app open while it downloads, ideally on Wi-Fi. **Write my brief** turns on once it's there. Then set this week's goal in the Goals tab, with WOOP.
+3. **First brief.** Download Gemma 3 4B, the model that writes your briefs on the phone (2.5 GB). Keep the app open while it downloads, ideally on Wi-Fi. **Write my brief** turns on once it's there. Then set this week's Big 3 in the Goals tab.
 4. **Schedule.** Add a schedule and allow notifications. At each time, the phone reminds you, and the brief is written when you open it. See [Schedules](README.md#schedules).
 
 ## Turning off the old Mac server
