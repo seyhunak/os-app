@@ -8,7 +8,7 @@ import { Button, Card, ErrorNote, Loading, message, useColors, F } from './ui';
 const POLL_MS = 4000;
 const POLL_LIMIT_MS = 180_000;
 
-/** Choose tools and connect them through Composio. Selection saves as you tap. */
+/** Choose tools and connect them through Composio, or allow the ones on this phone. Selection saves as you tap. */
 export function ToolList({ api, onChange }: { api: Api; onChange?(toolkits: Toolkit[]): void }) {
   const c = useColors();
   const [toolkits, setToolkits] = useState<Toolkit[] | null>(null);
@@ -18,6 +18,8 @@ export function ToolList({ api, onChange }: { api: Api; onChange?(toolkits: Tool
   const [waitingSince, setWaitingSince] = useState<number | null>(null);
   const [needsAuth, setNeedsAuth] = useState(false);
   const [checking, setChecking] = useState(false);
+  /** A tool on the phone the user turned down, which only the phone's Settings can turn back on. */
+  const [blocked, setBlocked] = useState<string | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
 
@@ -64,8 +66,8 @@ export function ToolList({ api, onChange }: { api: Api; onChange?(toolkits: Tool
     onChangeRef.current?.(next);
     try {
       await api.selectToolkits(next.filter((t) => t.selected).map((t) => t.slug));
-      // Choosing a tool that isn't connected goes straight to its sign-in.
-      if (chosen.selected && !chosen.noAuth && chosen.accounts === 0 && !needsAuth) void connect(chosen);
+      // Choosing a tool that isn't connected goes straight to its sign-in, or for one on the phone, its permission prompt.
+      if (chosen.selected && !chosen.noAuth && chosen.accounts === 0 && (chosen.onPhone || !needsAuth)) void connect(chosen);
     } catch (e) {
       setError(message(e));
       void load();
@@ -82,7 +84,24 @@ export function ToolList({ api, onChange }: { api: Api; onChange?(toolkits: Tool
     await WebBrowser.openBrowserAsync(url);
   };
 
+  /** Asks the phone for access. Once turned down, iOS won't ask again, so Settings is the way back. */
+  const allow = async (toolkit: Toolkit) => {
+    setConnecting(toolkit.slug);
+    setError(null);
+    try {
+      const { access } = await api.connectToolkit(toolkit.slug);
+      // No polling: iOS restarts the app when a permission is changed in Settings, and it loads fresh.
+      setBlocked(access === 'granted' ? null : toolkit.slug);
+      await load();
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setConnecting(null);
+    }
+  };
+
   const connect = async (toolkit: Toolkit) => {
+    if (toolkit.onPhone) return allow(toolkit);
     setConnecting(toolkit.slug);
     setError(null);
     setFallbackUrl(null);
@@ -138,8 +157,19 @@ export function ToolList({ api, onChange }: { api: Api; onChange?(toolkits: Tool
                 {t.selected ? (
                   connected ? (
                     <Text style={{ color: c.accent, fontSize: 14, fontFamily: F.sansMedium }}>
-                      {t.noAuth ? 'Ready' : `Connected${t.accounts > 1 ? ` (${t.accounts} accounts)` : ''}`}
+                      {t.noAuth ? 'Ready' : t.onPhone ? 'Allowed. Read on this phone' : `Connected${t.accounts > 1 ? ` (${t.accounts} accounts)` : ''}`}
                     </Text>
+                  ) : t.onPhone ? (
+                    <View style={{ gap: 8 }}>
+                      {t.access === 'denied' || blocked === t.slug ? (
+                        <>
+                          <Text style={{ color: c.muted, fontFamily: F.sans, fontSize: 14, lineHeight: 19 }}>{`OS isn't allowed to read ${t.name}. Turn it on in Settings, under OS, then come back.`}</Text>
+                          <Button label="Open Settings" variant="secondary" onPress={() => void Linking.openSettings()} />
+                        </>
+                      ) : (
+                        <Button label={`Allow ${t.name}`} variant="secondary" busy={connecting === t.slug} disabled={connecting !== null} onPress={() => void connect(t)} />
+                      )}
+                    </View>
                   ) : (
                     <View style={{ gap: 8 }}>
                       <Button label={`Connect ${t.name}`} variant="secondary" busy={connecting === t.slug} disabled={connecting !== null} onPress={() => void connect(t)} />

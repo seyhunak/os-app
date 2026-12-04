@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it, mock } from 'node:test';
-import { endOfWeek, toolkitBySlug } from '../src/core/collectors';
+import { composioToolkit, endOfWeek, toolkitBySlug } from '../src/core/collectors';
 import { RateLimitError, type ComposioGateway, type ProxyRequest } from '../src/core/composio';
 import {
   briefPrompt, createComposer, describeComposeError, extractNote, extractSourceSummaries, PROMPT_CHARS,
@@ -561,7 +561,7 @@ describe('schedules', () => {
 
 describe('Slack collector', () => {
   const account = { id: 'ca_1', toolkit: 'slack', label: 'slack' };
-  const slack = toolkitBySlug('slack')!;
+  const slack = composioToolkit('slack')!;
   const list = { channels: [{ id: 'C1', name: 'general' }, { id: 'C2', name: 'private' }, { id: 'C3', name: 'left', is_member: false }] };
 
   it('reads channels when Slack leaves out is_member, and survives one unreadable channel', async () => {
@@ -731,7 +731,7 @@ describe('source limits and summaries', () => {
       items: [{ summary: 'Customer call', start: { dateTime: '2026-11-06T14:00:00Z' }, end: { dateTime: '2026-11-06T15:00:00Z' }, attendees: [{ displayName: 'Sam Rivera', email: 'sam@example.com' }, { email: 'pat@example.com' }, { email: 'me@example.com', self: true }, { displayName: 'Room 4', resource: true }] }],
     }));
     const { gateway } = fakeGateway({ proxy });
-    const calendar = toolkitBySlug('googlecalendar')!;
+    const calendar = composioToolkit('googlecalendar')!;
     const items = await calendar.collect(gateway, { id: 'ca_1', toolkit: 'googlecalendar', label: 'x' }, NOW, 'UTC');
     like(proxy.mock.calls[0]!.arguments[0].query, { timeMax: '2026-11-09T00:00:00.000Z' });
     like(items[0], { title: 'Customer call', attendees: ['Sam Rivera', 'pat'] });
@@ -739,7 +739,7 @@ describe('source limits and summaries', () => {
   });
 
   it("drops next week's meetings from a pull saved earlier, and copes with its attendee counts", () => {
-    const calendar = toolkitBySlug('googlecalendar')!;
+    const calendar = composioToolkit('googlecalendar')!;
     const saved = [{ title: 'Soon', start: '2026-11-07T10:00:00Z', attendees: 2 }, { title: 'Later', start: '2026-11-10T10:00:00Z', attendees: 2 }, { title: 'All day', start: '2026-11-08' }];
     const kept = calendar.keep!(saved, NOW, 'UTC') as Array<Record<string, unknown>>;
     assert.deepEqual(kept.map((e) => e.title), ['Soon', 'All day']);
@@ -793,7 +793,7 @@ describe('more tools', () => {
   const collect = async (slug: string, reply: (request: ProxyRequest) => unknown) => {
     const seen: ProxyRequest[] = [];
     const { gateway } = fakeGateway({ proxy: async (request) => { seen.push(request); return reply(request); } });
-    const toolkit = toolkitBySlug(slug)!;
+    const toolkit = composioToolkit(slug)!;
     const items = await toolkit.collect(gateway, account, NOW, 'UTC');
     return { items, seen, toolkit, summary: items.length ? toolkit.summarize(items as Array<Record<string, unknown>>, 'UTC') : '' };
   };
@@ -880,7 +880,7 @@ describe('the newer tools', () => {
   const collect = async (slug: string, reply: (request: ProxyRequest) => unknown) => {
     const seen: ProxyRequest[] = [];
     const { gateway } = fakeGateway({ proxy: async (request) => { seen.push(request); return reply(request); } });
-    const toolkit = toolkitBySlug(slug)!;
+    const toolkit = composioToolkit(slug)!;
     const items = await toolkit.collect(gateway, account, NOW, 'UTC');
     return { items, seen, summary: items.length ? toolkit.summarize(items as Array<Record<string, unknown>>, 'UTC') : '' };
   };
@@ -985,7 +985,7 @@ describe('prompt', () => {
 
 describe('Google Tasks collector', () => {
   const account = { id: 'ca_1', toolkit: 'googletasks', label: 'googletasks' };
-  const tasks = toolkitBySlug('googletasks')!;
+  const tasks = composioToolkit('googletasks')!;
 
   it('reads open tasks from every list', async () => {
     const seen: ProxyRequest[] = [];
