@@ -25,13 +25,24 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "dev.osapp.os"
+      "package": "dev.osapp.os",
+      "blockedPermissions": [
+        "android.permission.READ_CALENDAR",
+        "android.permission.WRITE_CALENDAR"
+      ]
     },
     "plugins": [
       "expo-secure-store",
       "expo-web-browser",
       "expo-font",
       "expo-sqlite",
+      [
+        "expo-calendar",
+        {
+          "calendarPermission": "OS reads this week's events to write your brief. They stay on this phone.",
+          "remindersPermission": "OS reads your open reminders to write your brief. They stay on this phone."
+        }
+      ],
       [
         "expo-notifications",
         {}

@@ -5,6 +5,7 @@ import * as SecureStore from 'expo-secure-store';
 import { openDatabaseSync } from 'expo-sqlite';
 import { createComposioGateway } from './core/composio';
 import { localModel } from './llm';
+import { phoneData } from './phone';
 import { Store, type Schedule, type Secrets, type Sql } from './core/db';
 import { isOldKey, migrateOldCopy } from './core/migrate';
 import { createOs, type Os } from './core/os';
@@ -116,6 +117,7 @@ export function openOs(): Promise<Os> {
       store,
       createGateway: (apiKey) => createComposioGateway(apiKey),
       localModel,
+      phone: phoneData,
       onSchedulesChanged: (schedules) => void setReminders(schedules),
       onGoalsChanged: (list) => void setGoalReminders(list),
     });

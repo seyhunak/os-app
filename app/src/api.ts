@@ -23,6 +23,10 @@ export interface Toolkit {
   category: string;
   description: string;
   noAuth: boolean;
+  /** Read on this phone, such as Apple Calendar, once the phone allows it. Composio isn't involved. */
+  onPhone: boolean;
+  /** For a tool on the phone: whether OS may read it, or must ask, or the user must allow it in Settings. */
+  access?: 'granted' | 'denied' | 'undetermined';
   selected: boolean;
   accounts: number;
 }

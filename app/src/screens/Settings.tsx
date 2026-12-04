@@ -76,7 +76,7 @@ function DataSection({ api, onErased }: { api: Api; onErased(): void }) {
   return (
     <View style={{ gap: 10 }}>
       <Text style={{ color: c.text, fontFamily: F.sans, fontSize: 15, lineHeight: 22 }}>
-        OS runs on this phone. Your Composio key is in its Keychain, and your goals, updates and briefs are in its own storage. It sends requests only to Composio, to read your tools. Briefs are written and read aloud on this phone, by models downloaded once from Ollama and GitHub.
+        OS runs on this phone. Your Composio key is in its Keychain, and your goals, updates and briefs are in its own storage. It sends requests only to Composio, to read your tools. Apple Calendar and Reminders are read on the phone and never sent anywhere. Briefs are written and read aloud on this phone, by models downloaded once from Ollama and GitHub.
       </Text>
       <ErrorNote message={error} />
       {confirm ? (

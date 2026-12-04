@@ -1,6 +1,7 @@
 import { BriefService, selectedToolkits } from './briefs';
 import { TOOLKITS, toolkitBySlug } from './collectors';
 import type { ComposioGateway, ConnectedAccount } from './composio';
+import type { PhoneAccess, PhoneData } from './phone';
 import { createComposer, DEFAULT_ENERGY_PEAK, isEnergyPeak, type EnergyPeak, type AiConfig, type Composer, type LocalModel, type OnProgress } from './compose';
 import { LOCAL_MODEL } from './models';
 import type { Brief, Kind, Schedule, Store } from './db';
@@ -14,6 +15,8 @@ import {
 export interface OsDeps {
   store: Store;
   createGateway(apiKey: string): ComposioGateway;
+  /** This phone's calendars and reminders, read without Composio. */
+  phone?: PhoneData;
   /** The model on this phone, or null until it's downloaded. */
   localModel?(): LocalModel | null;
   createComposer?(config: AiConfig): Composer;
@@ -126,6 +129,7 @@ export function createOs(deps: OsDeps) {
     store,
     gateway,
     accounts,
+    phone: deps.phone,
     composer: () => {
       const config = aiConfig();
       return config ? (deps.createComposer ? deps.createComposer(config) : createComposer(config)) : null;
@@ -201,17 +205,26 @@ export function createOs(deps: OsDeps) {
         }
       }
       const selected = selectedToolkits(store);
+      const { phone } = deps;
+      // A tool the phone doesn't have, such as Reminders on Android, isn't offered.
+      const offered = TOOLKITS.filter((t) => !t.phone || phone?.supports(t.phone));
+      const access = new Map<string, PhoneAccess>(await Promise.all(offered.flatMap((t) => (t.phone && phone
+        ? [phone.access(t.phone).catch((): PhoneAccess => 'undetermined').then((a) => [t.slug, a] as const)]
+        : []))));
       return {
         error,
         needsAuth,
-        toolkits: TOOLKITS.map((t) => ({
+        toolkits: offered.map((t) => ({
           slug: t.slug,
           name: t.name,
           category: t.category,
           description: t.description,
-          noAuth: Boolean(t.noAuth),
+          noAuth: Boolean(!t.phone && t.noAuth),
+          /** Read on this phone after it allows access, rather than through Composio. */
+          onPhone: Boolean(t.phone),
+          ...(t.phone ? { access: access.get(t.slug) ?? 'undetermined' } : {}),
           selected: selected.includes(t.slug),
-          accounts: t.noAuth ? 1 : connected.filter((a) => a.toolkit === t.slug).length,
+          accounts: t.phone ? Number(access.get(t.slug) === 'granted') : t.noAuth ? 1 : connected.filter((a) => a.toolkit === t.slug).length,
         })),
       };
     },
@@ -222,9 +235,14 @@ export function createOs(deps: OsDeps) {
       return { selectedToolkits: known };
     },
 
-    async connectToolkit(slug: string): Promise<{ redirectUrl: string | null }> {
+    /** Starts Composio's sign-in, or for a tool on the phone, asks the phone for access. */
+    async connectToolkit(slug: string): Promise<{ redirectUrl: string | null; access?: PhoneAccess }> {
       const toolkit = toolkitBySlug(slug);
       if (!toolkit) throw new OsError('Unknown tool');
+      if (toolkit.phone) {
+        if (!deps.phone?.supports(toolkit.phone)) throw new OsError(`${toolkit.name} isn't available on this phone`);
+        return { redirectUrl: null, access: await deps.phone.requestAccess(toolkit.phone) };
+      }
       if (toolkit.noAuth) return { redirectUrl: null };
       const g = gateway();
       if (!g) throw new OsError('Connect Composio first');

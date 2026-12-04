@@ -1,21 +1,36 @@
 import { RateLimitError, type ComposioGateway, type ConnectedAccount } from './composio';
+import type { PhoneData, PhoneSource } from './phone';
 
 /** How Settings groups the tools. Listed A to Z there, as are the tools inside each. */
 export type Category = 'Calendar' | 'Chat' | 'Code' | 'CRM' | 'Email' | 'Files and docs' | 'News' | 'Tasks';
 
-export interface Toolkit {
+interface ToolkitBase {
   slug: string;
   name: string;
   category: Category;
   description: string;
-  noAuth?: boolean;
-  /** Read-only. Returns distilled facts, never raw API responses. */
-  collect(gateway: ComposioGateway, account: ConnectedAccount | null, now: Date, timeZone: string): Promise<unknown[]>;
   /** What a brief may use, including from a pull saved before today's limits, or across several accounts. */
   keep?(items: unknown[], now: Date, timeZone: string): unknown[];
   /** A sentence or two about what was read, used when the AI didn't write one. Never a list of items. */
   summarize(items: Dict[], timeZone: string): string;
 }
+
+/** A tool read through Composio. */
+export interface ComposioToolkit extends ToolkitBase {
+  phone?: undefined;
+  noAuth?: boolean;
+  /** Read-only. Returns distilled facts, never raw API responses. */
+  collect(gateway: ComposioGateway, account: ConnectedAccount | null, now: Date, timeZone: string): Promise<unknown[]>;
+}
+
+/** A tool read on this phone, such as its calendars. Needs the phone's permission, not Composio. */
+export interface PhoneToolkit extends ToolkitBase {
+  phone: PhoneSource;
+  /** Read-only. Returns distilled facts. */
+  collect(phone: PhoneData, now: Date, timeZone: string): Promise<unknown[]>;
+}
+
+export type Toolkit = ComposioToolkit | PhoneToolkit;
 
 type Dict = Record<string, unknown>;
 const asDict = (v: unknown): Dict => (v && typeof v === 'object' ? (v as Dict) : {});
@@ -110,7 +125,7 @@ const plainText = (html: unknown) => clip(typeof html === 'string' ? html.replac
 
 const AI_TERMS = /\b(ai|llm|gpt|claude|anthropic|openai|gemini|mistral|agents?|machine learning|inference|model)\b/i;
 
-export const TOOLKITS: Toolkit[] = [
+export const COMPOSIO_TOOLKITS: ComposioToolkit[] = [
   {
     slug: 'gmail',
     name: 'Gmail',
@@ -616,4 +631,76 @@ export const TOOLKITS: Toolkit[] = [
   },
 ];
 
+const PHONE_EVENTS_KEPT = 25;
+const PHONE_REMINDERS_KEPT = 30;
+
+/** "2026-11-07", or "2026-11-07 09:30" when it has a time, in the user's timezone. */
+function localDue(iso: string, allDay: boolean, timeZone: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return '';
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(at).map((p) => [p.type, p.value]));
+  const day = `${parts.year}-${parts.month}-${parts.day}`;
+  return allDay ? day : `${day} ${parts.hour}:${parts.minute}`;
+}
+
+export const PHONE_TOOLKITS: PhoneToolkit[] = [
+  {
+    slug: 'apple_calendar',
+    name: 'Apple Calendar',
+    category: 'Calendar',
+    description: "This week's events from every calendar on this iPhone. Read on the phone, no account needed",
+    phone: 'calendar',
+    async collect(phone, now, timeZone) {
+      const events = await phone.events(now, endOfWeek(now, timeZone));
+      return [...events]
+        .sort((a, b) => (Date.parse(a.start) || 0) - (Date.parse(b.start) || 0))
+        .slice(0, PHONE_EVENTS_KEPT)
+        .map((e) => ({
+          calendar: clip(e.calendar, 60),
+          title: clip(e.title, 160),
+          start: e.start,
+          end: e.end,
+          ...(e.allDay ? { allDay: true } : {}),
+          ...(clip(e.location) ? { location: clip(e.location, 120) } : {}),
+          attendees: e.attendees.map((name) => clip(name, 60)).filter(Boolean).slice(0, ATTENDEES_KEPT),
+        }));
+    },
+    keep: keepThisWeek,
+    summarize: summarizeMeetings,
+  },
+  {
+    slug: 'apple_reminders',
+    name: 'Apple Reminders',
+    category: 'Tasks',
+    description: 'Open reminders and due dates across your lists. Read on the phone, no account needed',
+    phone: 'reminders',
+    async collect(phone, now, timeZone) {
+      const reminders = await phone.reminders();
+      const time = (due: string | null) => (due ? Date.parse(due) || Infinity : Infinity);
+      return reminders
+        .filter((r) => clip(r.title))
+        .sort((a, b) => time(a.due) - time(b.due))
+        .slice(0, PHONE_REMINDERS_KEPT)
+        .map((r) => {
+          const due = r.due ? localDue(r.due, r.allDay, timeZone) : '';
+          const overdue = Boolean(r.due) && (r.allDay ? due < localDue(now.toISOString(), true, timeZone) : time(r.due) < now.getTime());
+          return {
+            task: clip(r.title, 160),
+            due: due || null,
+            list: clip(r.list, 60),
+            ...(overdue ? { overdue: true } : {}),
+            ...(clip(r.notes) ? { notes: clip(r.notes) } : {}),
+          };
+        });
+    },
+    summarize: summarizeTasks,
+  },
+];
+
+export const TOOLKITS: Toolkit[] = [...COMPOSIO_TOOLKITS, ...PHONE_TOOLKITS];
+
 export const toolkitBySlug = (slug: string): Toolkit | undefined => TOOLKITS.find((t) => t.slug === slug);
+/** A Composio tool by slug, for code that calls it through a gateway. */
+export const composioToolkit = (slug: string): ComposioToolkit | undefined => COMPOSIO_TOOLKITS.find((t) => t.slug === slug);

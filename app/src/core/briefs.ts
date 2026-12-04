@@ -2,6 +2,7 @@ import { LOCAL_MODEL } from './models';
 import { toolkitBySlug } from './collectors';
 import { goalsForBrief, weekStartOf } from './big3';
 import { RateLimitError, type ComposioGateway, type ConnectedAccount } from './composio';
+import type { PhoneData } from './phone';
 import { compactNote, DEFAULT_ENERGY_PEAK, isEnergyPeak, describeComposeError, extractNote, extractSourceSummaries, renderSources, SOURCES_MARKER, STATUS_LABEL, type Composer, type OnProgress } from './compose';
 import { neverPulls, type Brief, type Kind, type SourceReport, type Store } from './db';
 import { redact, redactDeep } from './redact';
@@ -14,6 +15,8 @@ export interface BriefDeps {
   gateway(): ComposioGateway | null;
   accounts(gateway: ComposioGateway, fresh: boolean): Promise<ConnectedAccount[]>;
   composer(): Composer | null;
+  /** This phone's calendars and reminders, or nothing where the phone can't give them. */
+  phone?: PhoneData;
   now?(): Date;
 }
 
@@ -214,6 +217,24 @@ export class BriefService {
       };
       progress({ key, text: `Scanning ${name}…`, state: 'running' });
       const kept = (items: unknown[]) => toolkit.keep?.(items, now, timeZone) ?? items;
+
+      // What's on the phone costs nothing to read and changes all day, so every brief reads it fresh.
+      if (toolkit.phone) {
+        const { phone } = this.deps;
+        try {
+          if (!phone?.supports(toolkit.phone)) {
+            report('not_connected', 0, 'not on this phone');
+          } else if ((await phone.access(toolkit.phone)) !== 'granted') {
+            report('not_connected', 0, `allow access to it in Settings`);
+          } else {
+            facts[slug] = kept(redactDeep(await toolkit.collect(phone, now, timeZone)));
+            report('live', facts[slug].length);
+          }
+        } catch (error) {
+          report('error', 0, redact(error instanceof Error ? error.message : String(error)).slice(0, 160));
+        }
+        continue;
+      }
 
       const cached = store.getPull(date, slug);
       if (cached?.status === 'rate_limited') {

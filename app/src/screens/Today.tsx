@@ -602,7 +602,7 @@ export function TodayScreen({ api, hasSchedules, onSchedule }: { api: Api; hasSc
         <Text style={{ color: c.muted, fontFamily: F.sans, fontSize: 13, lineHeight: 18 }}>{`${KIND_LABEL[suggested]} fits the time of day, so it's highlighted.`}</Text>
         <Button label="Refetch tools, then write" variant="secondary" busy={busy === 'refresh'} disabled={busy !== null || generating} onPress={() => void generate(refetchKind, true)} />
         <Text style={{ color: c.muted, fontFamily: F.sans, fontSize: 13, lineHeight: 19 }}>
-          OS reads each tool once a day and reuses that data, which keeps API use low. Evening and night briefs never pull. Refetch is for when something just changed.
+          OS reads each tool once a day and reuses that data, which keeps API use low. Evening and night briefs never pull. Refetch is for when something just changed. Apple Calendar and Reminders are on the phone, so every brief reads them fresh.
         </Text>
       </View>
 
