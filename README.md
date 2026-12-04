@@ -9,7 +9,7 @@
 
 A short daily brief from your own tools: what matters, what to drop, and what to do next.
 
-OS reads your email, calendar and work tools through [Composio](https://composio.dev), ranks what it finds against your goals with an AI model that runs on the phone itself, Gemma 3 4B, and writes a brief on a schedule you choose. It runs entirely on your iPhone or Android phone. There's no server to run, no Mac or VPN to keep on, and no AI service to pay for.
+OS reads your email, calendar and work tools through [Composio](https://composio.dev), and your iPhone's own Apple Calendar and Reminders on the phone, ranks what it finds against your goals with an AI model that runs on the phone itself, Gemma 3 4B, and writes a brief on a schedule you choose. It runs entirely on your iPhone or Android phone. There's no server to run, no Mac or VPN to keep on, and no AI service to pay for.
 
 **Fewer things. Better choices. More execution. Clear evidence.**
 
@@ -28,10 +28,12 @@ Its **Goals** tab holds your [Weekly Big 3](#goals-weekly-big-3): up to three th
 │ - brief rules, collectors, ranking       │ ───▶ │ One-time downloads:      │
 │ - Gemma 3 4B (llama.rn): writes briefs   │ once │ Gemma (Ollama registry), │
 │ - Phonon: reads briefs aloud (iOS)       │      │ Phonon (GitHub)          │
+│ - EventKit: Apple Calendar, Reminders    │      │                          │
 └──────────────────────────────────────────┘      └──────────────────────────┘
 ```
 
 - **Everything is on the phone.** The app holds your Composio key in the system keychain and keeps its data in SQLite on the device. Its core (`app/src/core/`) reads your tools, writes briefs and keeps the once-a-day budget.
+- **Apple Calendar and Reminders stay on the phone.** On an iPhone they're read through EventKit, with the phone's permission instead of a Composio account, and what they hold is never sent anywhere.
 - **The AI runs on the phone too.** Briefs are written by Gemma 3 4B, running on the phone's GPU. Nothing you read or write goes to an AI service. See [The AI model](#the-ai-model).
 - **One service, over HTTPS.** The phone calls Composio's REST API to read your tools. The only other connections are the one-time model downloads: Gemma from Ollama's registry, and the Phonon voice from GitHub.
 - **Schedules use reminders.** A phone can't run a job at an exact time, so at each scheduled time you get a notification, and the brief is written when you open it or the app. See [Schedules](#schedules).
@@ -39,7 +41,7 @@ Its **Goals** tab holds your [Weekly Big 3](#goals-weekly-big-3): up to three th
 ## How it works
 
 1. **Authorize Composio.** The app opens Composio in your browser, and you paste your API key once. Composio has no sign-in that can hand a key to an app. It handles sign-in to your tools, so OS never sees those passwords.
-2. **Choose your tools.** 23 tools in 8 categories, from Gmail and Google Calendar to Jira, Salesforce and Hacker News (see [What gets read](#what-gets-read-and-where-it-goes)). Only the tools you select are read; the rest are skipped, even if they're connected in Composio.
+2. **Choose your tools.** 25 tools in 9 categories, from Apple Calendar, Gmail and Google Calendar to Jira, Salesforce and Hacker News (see [What gets read](#what-gets-read-and-where-it-goes)). Apple Calendar and Apple Reminders are read on the iPhone itself, so you allow access when iOS asks rather than connect an account. Only the tools you select are read; the rest are skipped, even if they're connected in Composio.
 3. **Get a brief.** An AI model picks the 3 things to do first, scores each item against this week's goals, set in the Goals tab, and drops the noise. The model runs on your phone, so download it once in Settings → Model or at the end of onboarding (2.5 GB).
 4. **Set your Big 3.** In the Goals tab, write up to three things you want done this week. Every brief ranks against them.
 5. **Choose a schedule.** Pick morning, afternoon, evening or night briefs, the time and the days. At that time the phone reminds you, and the brief is written when you open it.
@@ -69,6 +71,8 @@ What each kind is for:
 | Evening | What to close today or start with tomorrow | All of today, 07:00–00:00, a light evening closing at 00:00 | No, uses the day's data |
 | Night | The 3 things to start with tomorrow | All of tomorrow, 07:00–00:00 | No, uses the day's data |
 
+Apple Calendar and Apple Reminders are the exception: they're on the phone, so every brief, evening and night included, reads them fresh.
+
 Older briefs, written before this layout, still open. They show the sections they have.
 
 Tap **Update** at the top of the app any time to log what you've done. Updates go into a ledger, which can only be added to. Each brief reads only the updates logged since the last AI-written brief (at most 10), and carries what still matters forward in its short "Note for Next Brief", so your signals and goal status reflect work your tools can't see without resending old updates.
@@ -77,7 +81,7 @@ Tap **Update** at the top of the app any time to log what you've done. Updates g
 
 - **The latest brief** fills the screen, laid out as above.
 - **New brief** has a button for each kind. The one that fits the time of day is highlighted: morning until 12:00, afternoon until 17:00, evening until 21:00, then night.
-- **Refetch tools, then write** reads your tools again before writing, for when something just changed. Late in the day it writes an afternoon brief, since evening and night briefs never read.
+- **Refetch tools, then write** reads your tools again before writing, for when something just changed. Late in the day it writes an afternoon brief, since evening and night briefs never read your Composio tools. Apple Calendar and Reminders don't need it: every brief reads them.
 - **Earlier briefs** lists the ones before it. Tap one to read it, swipe one left to delete it, or use **delete all**, which keeps the brief you're reading.
 - **Update**, at the top of every screen, logs what you've done.
 
@@ -98,7 +102,7 @@ The Goals tab holds up to three things you want done this week, one line each. T
 ## Settings
 
 - **Energy:** when you're sharpest, which shapes the day plan. Early bird (sharpest 06:00–10:00), Standard (09:00–12:00, the default) or Night owl (16:00–22:00, slow mornings). It's saved as soon as you pick it, and collapses to its name.
-- **Tools:** collapses to how many tools you've selected, and starts open when none are. Tap it to expand. Inside, tools are grouped by category, with the categories and the tools in each listed A to Z. Each category shows how many of its tools you've selected, such as "code 2/5". Tick a tool to use it, and connect it through Composio if it isn't connected yet.
+- **Tools:** collapses to how many tools you've selected, and starts open when none are. Tap it to expand. Inside, tools are grouped by category, with the categories and the tools in each listed A to Z. Each category shows how many of its tools you've selected, such as "code 2/5". **Apple** comes first, with Apple Calendar and Apple Reminders, the tools read on the iPhone itself: tick one and allow access when iOS asks. If you said no, its card offers **Open Settings**, since iOS only asks once. Tick any other tool to use it, and connect it through Composio if it isn't connected yet. The Apple group appears on iPhone only.
 - **Keys:** your Composio API key, kept in the phone's Keychain or Keystore. Once set, the section collapses to "Composio connected".
 - **Model:** downloads Gemma 3 4B, the model that writes your briefs, and shows its progress. You can remove it here too. Until it's on the phone the section starts open; then it collapses to "Gemma 3 4B · on this phone". See [The AI model](#the-ai-model).
 - **Voice:** downloads Phonon, the voice that reads briefs aloud, and picks one of its 13 voices. See [Voice](#voice). Collapses to the voice, such as "Phonon · Phonon".
@@ -151,6 +155,8 @@ Tools are listed here as they are in Settings: by category, A to Z.
 
 | Category | Tool | What OS reads |
 |---|---|---|
+| Apple | Apple Calendar | Titles, times, calendar name, location and attendee names for the rest of this week (through Sunday), from every calendar on the iPhone, including iCloud and accounts added in iOS Settings. Birthdays and canceled events are left out. Read on the phone |
+| | Apple Reminders | Up to 30 open reminders across your lists, soonest due first: title, list, due date and notes, with overdue ones marked. Read on the phone |
 | Calendar | Calendly | Event names, times and invitee names for bookings this week |
 | | Google Calendar | Titles, times and attendee names for the rest of this week (through Sunday), on your primary calendar |
 | | Zoom | Topics and times of your meetings this week |
@@ -181,6 +187,7 @@ Tools are listed here as they are in Settings: by category, A to Z.
 - **Never sent to an AI service.** Those summaries, your goals, your recent updates and the last brief's note go only to the model on your phone. Reading a brief aloud runs on the phone too.
 - **Downloads, not uploads.** The model and the voice are downloaded once, from Ollama's registry and GitHub. Nothing of yours is sent with those requests.
 - **Sent to Composio.** The phone's tool requests go to Composio, under your own account.
+- **Apple Calendar and Reminders never leave the phone.** They're read through EventKit, only with the access you allowed in iOS, and go only to the model on the phone. Selecting Apple Calendar as well as Google Calendar can show the same meeting twice, if your Google account is also added to the iPhone.
 - **Redacted.** Meeting links, passcodes and common token formats are removed before anything is stored or sent.
 
 ## Today's brief, automatically
@@ -207,9 +214,9 @@ Each schedule has a kind (morning, afternoon, evening or night), a time and the 
 
 ## Rules OS follows
 
-- **One read per tool per day.** The first morning brief reads your tools, and later briefs reuse that data. "Refetch" is the only way to read again.
+- **One read per tool per day.** The first morning brief reads your tools, and later briefs reuse that data. "Refetch" is the only way to read again. Apple Calendar and Reminders are the exception: reading them costs nothing, so every brief reads them.
 - **No extra Composio calls.** Your list of connected accounts is also kept for a day, so a fully cached brief or opening Settings calls nothing. A tool that fails is left alone for an hour.
-- **Evening and night briefs never read.** They use the day's data, so schedule a morning brief as well.
+- **Evening and night briefs never read your Composio tools.** They use the day's data, so schedule a morning brief as well.
 - **A rate limit stops that tool until tomorrow.** OS doesn't retry.
 - **No invented data.** Which tools were read and how each one went comes from code, not from the AI, and a failed or unconnected tool is named in the brief. The model is told to write "insufficient evidence" rather than guess.
 - **Summaries, not lists.** Each source gets a sentence or two from the AI. If it skips one, OS writes a plain one from the data.
@@ -252,17 +259,20 @@ The code is in [app/src/core/models.ts](app/src/core/models.ts), [app/src/core/c
 Everything you've saved is on the phone, so your briefs, updates, goals and schedules are always readable. Once your tools are cached and the model is on the phone, writing a brief works offline. Reading your tools still needs the internet.
 
 - **No internet:** tools you've already read today are reused from the cache. The others are named as failed in the brief, and OS waits an hour before calling them again. The brief itself is still written on the phone.
+- **Apple Calendar and Reminders:** read on the phone, so they work offline too.
 - **Updates and goals:** saved on the phone at once, with or without a connection.
 
 ## Your data
 
-Settings → Your data → "Erase everything on this phone" removes your key, both models, goals, updates, briefs and schedules from the device, and cancels its reminders. Your tool connections stay in your Composio account. Manage those at [composio.dev](https://composio.dev).
+Settings → Your data → "Erase everything on this phone" removes your key, both models, goals, updates, briefs and schedules from the device, and cancels its reminders. Your tool connections stay in your Composio account. Manage those at [composio.dev](https://composio.dev). Access to Apple Calendar and Reminders stays until you turn it off in iOS Settings → Privacy & Security.
 
 ## Project layout
 
 ```
 app/              Expo app for iOS and Android.
 app/src/core/     What runs a brief: the SQLite store, collectors, Composio calls, prompts and schedules. No AI network calls.
+app/src/core/phone.ts    What the core reads from the phone itself: calendar events and reminders.
+app/src/phone.ts         Apple Calendar and Reminders through EventKit (expo-calendar), iOS only.
 app/src/core/models.ts   The on-device model's definition and Gemma's prompt format.
 app/src/core/compose.ts  Brief prompts and the composer.
 app/src/screens/  The Today, Goals, Schedule and Settings screens, and onboarding.
@@ -275,7 +285,7 @@ app/src/speech.ts      Phonon on the phone: download and playback. VoiceControls
 ```
 
 - **The brief's layout** is the template in [app/src/core/compose.ts](app/src/core/compose.ts), and [app/src/parseBrief.ts](app/src/parseBrief.ts) reads it back for the Today screen. Change both together.
-- **To add a tool,** add an entry to `TOOLKITS` in [app/src/core/collectors.ts](app/src/core/collectors.ts), with the Composio toolkit's slug, a name, a category and a description. A collector only reads, returns short facts rather than raw API responses, and can sum up what it read in a sentence or two. Settings places it in its category, A to Z, on its own.
+- **To add a tool,** add an entry to `COMPOSIO_TOOLKITS` in [app/src/core/collectors.ts](app/src/core/collectors.ts), with the Composio toolkit's slug, a name, a category and a description. A tool read on the phone goes in `PHONE_TOOLKITS` instead, reading through the `PhoneData` interface in [app/src/core/phone.ts](app/src/core/phone.ts). A collector only reads, returns short facts rather than raw API responses, and can sum up what it read in a sentence or two. Settings places it in its category, A to Z, on its own.
 
 ## Development
 
@@ -316,6 +326,8 @@ Reporting a security problem? See [SECURITY.md](SECURITY.md).
 - Google Drive, Trello, Jira and GitLab haven't been tried on real accounts yet, and neither have Calendly and HubSpot with real bookings or deals. Salesforce, ClickUp, Microsoft To Do, Microsoft Teams, Zoom and Sentry are new and untested on real accounts, and Composio's default sign-in may not grant what some of them need to read, such as Teams chats or Sentry events. A tool that fails is named in the brief.
 - Calendars cover this week only, through Sunday, so next week's meetings don't appear until Monday. Email covers your last 5 from the last 3 days.
 - You can select the tools listed above. Other Composio tools need a collector first.
+- Apple Calendar and Apple Reminders are iPhone only. Android has no Reminders, and its calendar isn't read yet.
+- Apple Notes can't be read: iOS gives apps no way to read it.
 - OS never disconnects your accounts. Manage those at [composio.dev](https://composio.dev).
 
 ## License
