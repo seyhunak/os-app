@@ -1,8 +1,8 @@
 import { RateLimitError, type ComposioGateway, type ConnectedAccount } from './composio';
 import type { PhoneData, PhoneSource } from './phone';
 
-/** How Settings groups the tools. Listed A to Z there, as are the tools inside each. */
-export type Category = 'Calendar' | 'Chat' | 'Code' | 'CRM' | 'Email' | 'Files and docs' | 'News' | 'Tasks';
+/** How Settings groups the tools. Listed A to Z there, as are the tools inside each. Apple holds the tools read on the iPhone itself. */
+export type Category = 'Apple' | 'Calendar' | 'Chat' | 'Code' | 'CRM' | 'Email' | 'Files and docs' | 'News' | 'Tasks';
 
 interface ToolkitBase {
   slug: string;
@@ -649,7 +649,7 @@ export const PHONE_TOOLKITS: PhoneToolkit[] = [
   {
     slug: 'apple_calendar',
     name: 'Apple Calendar',
-    category: 'Calendar',
+    category: 'Apple',
     description: "This week's events from every calendar on this iPhone. Read on the phone, no account needed",
     phone: 'calendar',
     async collect(phone, now, timeZone) {
@@ -673,7 +673,7 @@ export const PHONE_TOOLKITS: PhoneToolkit[] = [
   {
     slug: 'apple_reminders',
     name: 'Apple Reminders',
-    category: 'Tasks',
+    category: 'Apple',
     description: 'Open reminders and due dates across your lists. Read on the phone, no account needed',
     phone: 'reminders',
     async collect(phone, now, timeZone) {
