@@ -3,7 +3,7 @@ import { afterEach, describe, it, mock } from 'node:test';
 import { endOfWeek, toolkitBySlug } from '../src/core/collectors';
 import { RateLimitError, type ComposioGateway, type ProxyRequest } from '../src/core/composio';
 import {
-  askSmall, briefPrompt, createComposer, describeComposeError, extractNote, extractSourceSummaries, PROMPT_CHARS,
+  briefPrompt, createComposer, describeComposeError, extractNote, extractSourceSummaries, PROMPT_CHARS,
   renderUserPrompt, SOURCES_MARKER, type BriefInput, type Composer, type LocalModel, type ProgressStep,
 } from '../src/core/compose';
 import type { Kind, Store } from '../src/core/db';
@@ -167,13 +167,6 @@ describe('the model on this phone', () => {
     assert.doesNotMatch(text, /Message 399 /);
     // Small prompts are left alone.
     assert.match(renderUserPrompt({ ...input, facts: { gmail: many.slice(0, 3) } }), /Message 2 /);
-  });
-
-  it('asks the model for small answers, and throws when there is nothing usable', async () => {
-    const model = stubModel('one\ntwo');
-    assert.deepEqual(await askSmall({ model }, { system: 's', user: 'u', maxTokens: 250, empty: 'nothing' }, (t) => t.split('\n')), ['one', 'two']);
-    assert.match(model.prompts[0]!, /^<start_of_turn>user\ns\n\nu<end_of_turn>/);
-    await assert.rejects(askSmall({ model: stubModel('') }, { system: 's', user: 'u', maxTokens: 250, empty: 'nothing' }, (t) => t || null), /nothing/);
   });
 });
 

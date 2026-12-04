@@ -1,6 +1,6 @@
 import { LOCAL_MODEL } from './models';
 import { toolkitBySlug } from './collectors';
-import { weekStartOf, woopForBrief } from './woop';
+import { goalsForBrief, weekStartOf } from './big3';
 import { RateLimitError, type ComposioGateway, type ConnectedAccount } from './composio';
 import { compactNote, DEFAULT_ENERGY_PEAK, isEnergyPeak, describeComposeError, extractNote, extractSourceSummaries, renderSources, SOURCES_MARKER, STATUS_LABEL, type Composer, type OnProgress } from './compose';
 import { neverPulls, type Brief, type Kind, type SourceReport, type Store } from './db';
@@ -97,14 +97,14 @@ export class BriefService {
     store.pruneCache(now);
 
     progress({ key: 'goals', text: 'Reading your goals and recent updates', state: 'running' });
-    // The weekly WOOP is the goal every brief ranks against.
-    const goals = woopForBrief(store.woopForWeek(weekStartOf(now)));
+    // This week's Big 3 are the goals every brief ranks against.
+    const goals = goalsForBrief(store.listGoals(weekStartOf(now)));
     // A digest never read the updates, so the window starts at the last brief an AI wrote.
     const lastRanked = store.listBriefs(30).find((b) => b.generator === 'ai');
     const updates = store.listLedger(UPDATES_SENT, lastRanked?.createdAt ?? new Date(now.getTime() - FIRST_UPDATES_MS).toISOString()).reverse();
     progress({
       key: 'goals',
-      text: goals ? `Read this week's WOOP and ${plural(updates.length, 'update')} ${lastRanked ? 'logged since your last brief' : 'from the last day'}` : "No WOOP this week, so nothing can be ranked against it. Set one in the Goals tab",
+      text: goals ? `Read this week's Big 3 and ${plural(updates.length, 'update')} ${lastRanked ? 'logged since your last brief' : 'from the last day'}` : "No Big 3 this week, so nothing can be ranked against it. Set them in the Goals tab",
       state: goals ? 'done' : 'warn',
     });
     const previousNote = compactNote(extractNote(store.latestBrief()?.markdown));
