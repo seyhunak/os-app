@@ -9,8 +9,12 @@ interface ToolkitBase {
   name: string;
   category: Category;
   description: string;
-  /** What a brief may use, including from a pull saved before today's limits, or across several accounts. */
-  keep?(items: unknown[], now: Date, timeZone: string): unknown[];
+  /**
+   * What a brief may use, including from a pull saved before today's limits, or across several accounts.
+   * Briefs read one day only: `day` is the day the brief plans (tomorrow for a night brief), and
+   * activity such as email and chat counts only from the last 24 hours.
+   */
+  keep?(items: unknown[], now: Date, timeZone: string, day?: DayWindow): unknown[];
   /** A sentence or two about what was read, used when the AI didn't write one. Never a list of items. */
   summarize(items: Dict[], timeZone: string): string;
 }
@@ -49,18 +53,45 @@ const joinNames = (names: string[]) => (names.length < 2 ? names.join('') : `${n
 const distinct = (values: unknown[]) => [...new Set(values.filter((v): v is string => typeof v === 'string' && v !== ''))];
 const senderName = (from: unknown) => clip(from).replace(/\s*<[^>]*>\s*$/, '');
 
-/** The moment next Monday starts in this timezone, which is where "this week" ends. */
-export function endOfWeek(now: Date, timeZone: string): Date {
-  const parts = (at: Date) => Object.fromEntries(new Intl.DateTimeFormat('en-US', {
-    timeZone, hourCycle: 'h23', weekday: 'short', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric',
-  }).formatToParts(at).map((p) => [p.type, p.value]));
-  const today = parts(now);
-  const daysLeft = 7 - ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(today.weekday!);
-  const midnightUtc = Date.UTC(Number(today.year), Number(today.month) - 1, Number(today.day) + daysLeft);
-  const there = parts(new Date(midnightUtc));
+const zoneParts = (at: Date, timeZone: string) => Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+  timeZone, hourCycle: 'h23', weekday: 'short', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric',
+}).formatToParts(at).map((p) => [p.type, p.value]));
+
+/** The moment a local day starts in this timezone: today's midnight, or `days` days later. */
+export function startOfDay(now: Date, timeZone: string, days = 0): Date {
+  const today = zoneParts(now, timeZone);
+  const midnightUtc = Date.UTC(Number(today.year), Number(today.month) - 1, Number(today.day) + days);
+  const there = zoneParts(new Date(midnightUtc), timeZone);
   const offset = Date.UTC(Number(there.year), Number(there.month) - 1, Number(there.day), Number(there.hour), Number(there.minute), Number(there.second)) - midnightUtc;
   return new Date(midnightUtc - offset);
 }
+
+/** The moment next Monday starts in this timezone, which is where "this week" ends. */
+export function endOfWeek(now: Date, timeZone: string): Date {
+  const daysLeft = 7 - ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(zoneParts(now, timeZone).weekday!);
+  return startOfDay(now, timeZone, daysLeft);
+}
+
+/** One local day, from its midnight to the next, and its date as YYYY-MM-DD. */
+export interface DayWindow {
+  start: Date;
+  end: Date;
+  date: string;
+}
+
+const isoDay = (at: Date, timeZone: string) => new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
+
+/** Today, or `days` days from today, in this timezone. */
+export function dayWindow(now: Date, timeZone: string, days = 0): DayWindow {
+  const start = startOfDay(now, timeZone, days);
+  return { start, end: startOfDay(now, timeZone, days + 1), date: isoDay(start, timeZone) };
+}
+
+/** The day a brief plans: tomorrow for a night brief, today for the rest. */
+export const briefDay = (now: Date, timeZone: string, kind: string): DayWindow => dayWindow(now, timeZone, kind === 'night' ? 1 : 0);
+
+/** How far back activity such as email, chat and edits is read. */
+const ACTIVITY_MS = 86_400_000;
 
 const summarizeTasks = (items: Dict[]) => {
   const dated = items.filter((t) => typeof t.due === 'string' && t.due).sort((a, b) => String(a.due).localeCompare(String(b.due)));
@@ -68,13 +99,42 @@ const summarizeTasks = (items: Dict[]) => {
   return `${plural(items.length, 'open task')}, ${dated.length} with a due date.${next ? ` Next due: ${clip(next.task, 80)} on ${next.due}.` : ''}`;
 };
 
-const RECENT_DAYS = 7;
+const RECENT_DAYS = 1;
 const daysAgo = (now: Date, days: number) => new Date(now.getTime() - days * 86_400_000).toISOString();
 
-const keepLastEmails = (items: unknown[]) => {
-  const time = (item: unknown) => Date.parse(String(asDict(item).date)) || 0;
-  return [...items].sort((a, b) => time(b) - time(a)).slice(0, LAST_EMAILS);
+/** A time as milliseconds: an ISO string, or Slack's seconds since 1970 as a string. NaN when it can't be read. */
+const timeOf = (value: unknown): number => {
+  if (typeof value === 'number') return value < 1e12 ? value * 1000 : value;
+  if (typeof value !== 'string' || !value) return NaN;
+  if (/^\d+(\.\d+)?$/.test(value)) return Number(value) * 1000;
+  return Date.parse(value);
 };
+
+/** Activity from the last 24 hours, by the given field. An item whose time can't be read is kept, since it can't be judged. */
+const keepRecent = (field: string) => (items: unknown[], now: Date) => {
+  const since = now.getTime() - ACTIVITY_MS;
+  return items.filter((item) => {
+    const at = timeOf(asDict(item)[field]);
+    return Number.isNaN(at) || at >= since;
+  });
+};
+
+const keepLastEmails = (items: unknown[], now: Date) => {
+  const time = (item: unknown) => timeOf(asDict(item).date) || 0;
+  return [...keepRecent('date')(items, now)].sort((a, b) => time(b) - time(a)).slice(0, LAST_EMAILS);
+};
+
+const TASKS_KEPT = 30;
+
+/** Tasks due on the brief's day, or overdue. Tasks with no due date wait for a day they're due. */
+const keepDue = (items: unknown[], now: Date, timeZone: string, day = dayWindow(now, timeZone)) =>
+  items
+    .filter((item) => {
+      const due = asDict(item).due;
+      return typeof due === 'string' && due.slice(0, 10) <= day.date;
+    })
+    .sort((a, b) => String(asDict(a).due).localeCompare(String(asDict(b).due)))
+    .slice(0, TASKS_KEPT);
 
 const summarizeEmails = (items: Dict[]) => {
   const unread = items.filter((m) => m.unread).length;
@@ -83,10 +143,26 @@ const summarizeEmails = (items: Dict[]) => {
   return `${items.length === 1 ? 'Last email' : `Last ${items.length} emails`}, ${unread} unread. Latest: ${clip(latest.subject, 90)}${sender ? ` from ${sender}` : ''}.`;
 };
 
-const keepThisWeek = (items: unknown[], now: Date, timeZone: string) => {
-  const end = endOfWeek(now, timeZone).getTime();
-  return items.filter((item) => !(Date.parse(String(asDict(item).start)) >= end));
-};
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Events on the brief's day, including those already over, so the day plan keeps the whole day. */
+const keepOnDay = (items: unknown[], now: Date, timeZone: string, day = dayWindow(now, timeZone)) =>
+  items.filter((item) => {
+    const { start, end } = asDict(item);
+    // An all-day event has dates, and its end date is the day after it ends.
+    if (typeof start === 'string' && DATE_ONLY.test(start)) {
+      const last = typeof end === 'string' && DATE_ONLY.test(end) ? end : null;
+      return start <= day.date && (last ? last > day.date : start === day.date);
+    }
+    const from = timeOf(start);
+    if (Number.isNaN(from)) return true;
+    // An event counts on the day it starts, and on any day it runs into.
+    const to = timeOf(end);
+    return from < day.end.getTime() && (from >= day.start.getTime() || (!Number.isNaN(to) && to > day.start.getTime()));
+  });
+
+/** Calendars are read from the start of today to the end of tomorrow, so a night brief's cached copy has tomorrow. */
+const calendarRange = (now: Date, timeZone: string) => ({ from: startOfDay(now, timeZone), to: startOfDay(now, timeZone, 2) });
 
 const summarizeMeetings = (items: Dict[], timeZone: string) => {
   const named = items.slice(0, MEETINGS_NAMED).map((e) => {
@@ -96,7 +172,7 @@ const summarizeMeetings = (items: Dict[], timeZone: string) => {
     return `${clip(e.title, 60) || 'Untitled'}${day}${people ? ` with ${people}` : ''}`;
   });
   const more = items.length - named.length;
-  return `${plural(items.length, 'meeting')} this week: ${named.join('; ')}${more > 0 ? `, and ${more} more` : ''}.`;
+  return `${plural(items.length, 'meeting')}: ${named.join('; ')}${more > 0 ? `, and ${more} more` : ''}.`;
 };
 
 const summarizeIssues = (items: Dict[]) => {
@@ -112,7 +188,7 @@ const summarizeCode = (review: string) => (items: Dict[]) => {
   return `${plural(reviews, review)} and ${plural(items.length - reviews, 'issue')} assigned to you, across ${joinNames(repos.slice(0, 3))}${repos.length > 3 ? ` and ${repos.length - 3} more` : ''}.`;
 };
 
-const summarizeEdits = (noun: string) => (items: Dict[]) => `${plural(items.length, noun)} changed in the last ${RECENT_DAYS} days. Latest: ${clip(items[0]!.title, 90) || 'Untitled'}.`;
+const summarizeEdits = (noun: string) => (items: Dict[]) => `${plural(items.length, noun)} changed in the last day. Latest: ${clip(items[0]!.title, 90) || 'Untitled'}.`;
 
 const summarizeDeals = (items: Dict[]) => {
   const dated = items.filter((d) => d.closes).sort((a, b) => String(a.closes).localeCompare(String(b.closes)));
@@ -130,9 +206,9 @@ export const COMPOSIO_TOOLKITS: ComposioToolkit[] = [
     slug: 'gmail',
     name: 'Gmail',
     category: 'Email',
-    description: 'Commitments, requests and deadlines from your last 5 emails',
+    description: 'Commitments, requests and deadlines from up to 5 emails in the last 24 hours',
     async collect(gateway, account) {
-      const data = await gateway.execute('GMAIL_FETCH_EMAILS', { max_results: LAST_EMAILS, query: 'newer_than:3d', user_id: 'me' }, account?.id);
+      const data = await gateway.execute('GMAIL_FETCH_EMAILS', { max_results: LAST_EMAILS, query: 'newer_than:1d', user_id: 'me' }, account?.id);
       return asList(data.messages).map((raw) => {
         const m = asDict(raw);
         return {
@@ -152,15 +228,16 @@ export const COMPOSIO_TOOLKITS: ComposioToolkit[] = [
     slug: 'googlecalendar',
     name: 'Google Calendar',
     category: 'Calendar',
-    description: 'This week: meeting topics and who attends',
+    description: "The day's meetings and who attends",
     async collect(gateway, account, now, timeZone) {
+      const { from, to } = calendarRange(now, timeZone);
       const data = asDict(await gateway.proxy({
         accountId: account!.id,
         endpoint: '/calendars/primary/events',
         method: 'GET',
         query: {
-          timeMin: now.toISOString(),
-          timeMax: endOfWeek(now, timeZone).toISOString(),
+          timeMin: from.toISOString(),
+          timeMax: to.toISOString(),
           singleEvents: 'true',
           orderBy: 'startTime',
           maxResults: 25,
@@ -179,14 +256,14 @@ export const COMPOSIO_TOOLKITS: ComposioToolkit[] = [
         };
       });
     },
-    keep: keepThisWeek,
+    keep: keepOnDay,
     summarize: summarizeMeetings,
   },
   {
     slug: 'github',
     name: 'GitHub',
     category: 'Code',
-    description: 'Issues and pull requests assigned to you',
+    description: 'Issues and pull requests assigned to you, updated in the last 24 hours',
     async collect(gateway, account) {
       const data = await gateway.proxy({
         accountId: account!.id,
@@ -204,13 +281,14 @@ export const COMPOSIO_TOOLKITS: ComposioToolkit[] = [
         };
       });
     },
+    keep: keepRecent('updated'),
     summarize: summarizeCode('pull request'),
   },
   {
     slug: 'slack',
     name: 'Slack',
     category: 'Chat',
-    description: 'Recent messages from channels you belong to',
+    description: 'Messages from the last 24 hours in channels you belong to',
     async collect(gateway, account) {
       const list = await gateway.execute('SLACK_LIST_CONVERSATIONS', { limit: 50, exclude_archived: true }, account?.id);
       // Slack can leave out is_member, so only skip channels it says you're not in.
@@ -234,6 +312,7 @@ export const COMPOSIO_TOOLKITS: ComposioToolkit[] = [
       if (channels.length && !readable) throw lastError;
       return facts;
     },
+    keep: keepRecent('ts'),
     summarize(items) {
       return `${plural(items.length, 'recent message')} across ${joinNames(distinct(items.map((m) => m.channel)).map((c) => `#${c}`))}.`;
     },
@@ -242,7 +321,7 @@ export const COMPOSIO_TOOLKITS: ComposioToolkit[] = [
     slug: 'todoist',
     name: 'Todoist',
     category: 'Tasks',
-    description: 'Open tasks, due dates and priorities',
+    description: 'Tasks due today or overdue, with priorities',
     async collect(gateway, account) {
       const data = asDict(await gateway.proxy({ accountId: account!.id, endpoint: '/api/v1/tasks', method: 'GET', query: { limit: 200 } }));
       return asList(data.results).map((raw) => {
@@ -250,13 +329,14 @@ export const COMPOSIO_TOOLKITS: ComposioToolkit[] = [
         return { task: clip(t.content, 160), due: asDict(t.due).date ?? null, priority: t.priority };
       });
     },
+    keep: keepDue,
     summarize: summarizeTasks,
   },
   {
     slug: 'googletasks',
     name: 'Google Tasks',
     category: 'Tasks',
-    description: 'Open tasks and due dates across your task lists',
+    description: 'Tasks due today or overdue, across your task lists',
     async collect(gateway, account) {
       const base = 'https://tasks.googleapis.com/tasks/v1';
       const lists = asList(asDict(await gateway.proxy({ accountId: account!.id, endpoint: `${base}/users/@me/lists`, method: 'GET', query: { maxResults: 10 } })).items).map(asDict);
@@ -276,13 +356,14 @@ export const COMPOSIO_TOOLKITS: ComposioToolkit[] = [
       }
       return facts;
     },
+    keep: keepDue,
     summarize: summarizeTasks,
   },
   {
     slug: 'linear',
     name: 'Linear',
     category: 'Code',
-    description: 'Issues and their current state',
+    description: 'Issues updated in the last 24 hours, and their state',
     async collect(gateway, account) {
       const query = 'query { issues(first: 50) { nodes { identifier title priority updatedAt state { name type } team { name } } } }';
       const data = asDict(await gateway.proxy({ accountId: account!.id, endpoint: '/graphql', method: 'POST', body: { query } }));
@@ -298,19 +379,20 @@ export const COMPOSIO_TOOLKITS: ComposioToolkit[] = [
         };
       });
     },
+    keep: keepRecent('updated'),
     summarize: summarizeIssues,
   },
   {
     slug: 'outlook',
     name: 'Outlook',
     category: 'Email',
-    description: 'Commitments, requests and deadlines from your last 5 emails',
+    description: 'Commitments, requests and deadlines from up to 5 emails in the last 24 hours',
     async collect(gateway, account, now) {
       const data = asDict(await gateway.proxy({
         accountId: account!.id,
         endpoint: 'https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages',
         method: 'GET',
-        query: { $top: LAST_EMAILS, $orderby: 'receivedDateTime desc', $filter: `receivedDateTime ge ${daysAgo(now, 3)}`, $select: 'subject,from,receivedDateTime,isRead,bodyPreview' },
+        query: { $top: LAST_EMAILS, $orderby: 'receivedDateTime desc', $filter: `receivedDateTime ge ${daysAgo(now, 1)}`, $select: 'subject,from,receivedDateTime,isRead,bodyPreview' },
       }));
       return asList(data.value).map((raw) => {
         const m = asDict(raw);
@@ -325,16 +407,17 @@ export const COMPOSIO_TOOLKITS: ComposioToolkit[] = [
     slug: 'calendly',
     name: 'Calendly',
     category: 'Calendar',
-    description: 'Calls booked with you this week, and who booked them',
+    description: "The day's booked calls, and who booked them",
     async collect(gateway, account, now, timeZone) {
+      const { from, to } = calendarRange(now, timeZone);
       const get = async (endpoint: string, query?: Record<string, string | number>) =>
         asDict(await gateway.proxy({ accountId: account!.id, endpoint: `https://api.calendly.com${endpoint}`, method: 'GET', ...(query ? { query } : {}) }));
       const user = asDict((await get('/users/me')).resource).uri;
       const events = asList((await get('/scheduled_events', {
         user: String(user),
         status: 'active',
-        min_start_time: now.toISOString(),
-        max_start_time: endOfWeek(now, timeZone).toISOString(),
+        min_start_time: from.toISOString(),
+        max_start_time: to.toISOString(),
         sort: 'start_time:asc',
         count: 20,
       })).collection).map(asDict);
@@ -344,14 +427,14 @@ export const COMPOSIO_TOOLKITS: ComposioToolkit[] = [
         return { title: clip(e.name, 160), start: e.start_time, end: e.end_time, attendees: invitees.map((i) => clip(i.name, 60)).filter(Boolean) };
       }));
     },
-    keep: keepThisWeek,
+    keep: keepOnDay,
     summarize: summarizeMeetings,
   },
   {
     slug: 'notion',
     name: 'Notion',
     category: 'Files and docs',
-    description: 'Pages changed in the last 7 days',
+    description: 'Pages changed in the last 24 hours',
     async collect(gateway, account, now) {
       const data = asDict(await gateway.proxy({
         accountId: account!.id,
@@ -366,13 +449,14 @@ export const COMPOSIO_TOOLKITS: ComposioToolkit[] = [
         return { title: clip(asList(titled?.title).map((t) => asDict(t).plain_text).join(''), 160), edited: p.last_edited_time };
       });
     },
+    keep: keepRecent('edited'),
     summarize: summarizeEdits('page'),
   },
   {
     slug: 'googledrive',
     name: 'Google Drive',
     category: 'Files and docs',
-    description: 'Files changed in the last 7 days',
+    description: 'Files changed in the last 24 hours',
     async collect(gateway, account, now) {
       const data = asDict(await gateway.proxy({
         accountId: account!.id,
@@ -382,13 +466,14 @@ export const COMPOSIO_TOOLKITS: ComposioToolkit[] = [
       }));
       return asList(data.files).map(asDict).map((f) => ({ title: clip(f.name, 160), edited: f.modifiedTime, owner: clip(asDict(asList(f.owners)[0]).displayName, 60) }));
     },
+    keep: keepRecent('edited'),
     summarize: summarizeEdits('file'),
   },
   {
     slug: 'asana',
     name: 'Asana',
     category: 'Tasks',
-    description: 'Open tasks assigned to you, and their due dates',
+    description: 'Your tasks due today or overdue',
     async collect(gateway, account) {
       const base = 'https://app.asana.com/api/1.0';
       const workspaces = asList(asDict(await gateway.proxy({ accountId: account!.id, endpoint: `${base}/workspaces`, method: 'GET', query: { limit: 10 } })).data).map(asDict);
@@ -407,24 +492,26 @@ export const COMPOSIO_TOOLKITS: ComposioToolkit[] = [
       }
       return facts;
     },
+    keep: keepDue,
     summarize: summarizeTasks,
   },
   {
     slug: 'trello',
     name: 'Trello',
     category: 'Tasks',
-    description: 'Open cards assigned to you, and their due dates',
+    description: 'Your cards due today or overdue',
     async collect(gateway, account) {
       const data = await gateway.proxy({ accountId: account!.id, endpoint: 'https://api.trello.com/1/members/me/cards', method: 'GET', query: { filter: 'open', fields: 'name,due,dueComplete' } });
       return asList(data).map(asDict).filter((c) => !c.dueComplete && clip(c.name)).map((c) => ({ task: clip(c.name, 160), due: typeof c.due === 'string' ? c.due.slice(0, 10) : null }));
     },
+    keep: keepDue,
     summarize: summarizeTasks,
   },
   {
     slug: 'jira',
     name: 'Jira',
     category: 'Code',
-    description: 'Unresolved issues assigned to you',
+    description: 'Your unresolved issues updated in the last 24 hours',
     async collect(gateway, account) {
       const data = asDict(await gateway.proxy({
         accountId: account!.id,
@@ -438,13 +525,14 @@ export const COMPOSIO_TOOLKITS: ComposioToolkit[] = [
         return { id: clip(i.key, 30), title: clip(f.summary, 160), state: clip(asDict(f.status).name, 40), priority: clip(asDict(f.priority).name, 30), due: f.duedate ?? null, updated: f.updated };
       });
     },
+    keep: keepRecent('updated'),
     summarize: summarizeIssues,
   },
   {
     slug: 'gitlab',
     name: 'GitLab',
     category: 'Code',
-    description: 'Issues and merge requests assigned to you',
+    description: 'Issues and merge requests assigned to you, updated in the last 24 hours',
     async collect(gateway, account) {
       const read = async (path: string, type: string) => {
         const data = await gateway.proxy({ accountId: account!.id, endpoint: `https://gitlab.com/api/v4/${path}`, method: 'GET', query: { scope: 'assigned_to_me', state: 'opened', order_by: 'updated_at', per_page: 20 } });
@@ -452,6 +540,7 @@ export const COMPOSIO_TOOLKITS: ComposioToolkit[] = [
       };
       return [...await read('issues', 'issue'), ...await read('merge_requests', 'merge_request')];
     },
+    keep: keepRecent('updated'),
     summarize: summarizeCode('merge request'),
   },
   {
@@ -491,7 +580,7 @@ export const COMPOSIO_TOOLKITS: ComposioToolkit[] = [
     slug: 'clickup',
     name: 'ClickUp',
     category: 'Tasks',
-    description: 'Open tasks assigned to you, and their due dates',
+    description: 'Your tasks due today or overdue',
     async collect(gateway, account) {
       const base = 'https://api.clickup.com/api/v2';
       const get = async (endpoint: string, query?: Record<string, string | number>) =>
@@ -510,13 +599,14 @@ export const COMPOSIO_TOOLKITS: ComposioToolkit[] = [
       }
       return facts;
     },
+    keep: keepDue,
     summarize: summarizeTasks,
   },
   {
     slug: 'microsoft_todo',
     name: 'Microsoft To Do',
     category: 'Tasks',
-    description: 'Open tasks and due dates across your lists',
+    description: 'Tasks due today or overdue, across your lists',
     async collect(gateway, account) {
       const base = 'https://graph.microsoft.com/v1.0/me/todo/lists';
       const lists = asList(asDict(await gateway.proxy({ accountId: account!.id, endpoint: base, method: 'GET', query: { $top: 10 } })).value).map(asDict);
@@ -537,13 +627,14 @@ export const COMPOSIO_TOOLKITS: ComposioToolkit[] = [
       }
       return facts;
     },
+    keep: keepDue,
     summarize: summarizeTasks,
   },
   {
     slug: 'microsoft_teams',
     name: 'Microsoft Teams',
     category: 'Chat',
-    description: 'The latest message in your recent chats',
+    description: 'The latest message in chats active in the last 24 hours',
     async collect(gateway, account, now) {
       const data = asDict(await gateway.proxy({
         accountId: account!.id,
@@ -561,30 +652,30 @@ export const COMPOSIO_TOOLKITS: ComposioToolkit[] = [
     },
     summarize(items) {
       const latest = items[0]!;
-      return `${plural(items.length, 'chat')} active in the last ${RECENT_DAYS} days. Latest: ${latest.from ? `${clip(latest.from, 40)} in ` : ''}${clip(latest.chat, 60)}.`;
+      return `${plural(items.length, 'chat')} active in the last day. Latest: ${latest.from ? `${clip(latest.from, 40)} in ` : ''}${clip(latest.chat, 60)}.`;
     },
   },
   {
     slug: 'zoom',
     name: 'Zoom',
     category: 'Calendar',
-    description: 'Meetings scheduled this week',
+    description: "The day's scheduled meetings",
     async collect(gateway, account, now, timeZone) {
       const data = asDict(await gateway.proxy({ accountId: account!.id, endpoint: 'https://api.zoom.us/v2/users/me/meetings', method: 'GET', query: { type: 'upcoming', page_size: 30 } }));
-      const end = endOfWeek(now, timeZone).getTime();
+      const end = calendarRange(now, timeZone).to.getTime();
       return asList(data.meetings).map(asDict)
         .filter((m) => Date.parse(String(m.start_time)) < end)
         .sort((a, b) => String(a.start_time).localeCompare(String(b.start_time)))
         .map((m) => ({ title: clip(m.topic, 160), start: m.start_time, minutes: m.duration ?? null }));
     },
-    keep: keepThisWeek,
+    keep: keepOnDay,
     summarize: summarizeMeetings,
   },
   {
     slug: 'sentry',
     name: 'Sentry',
     category: 'Code',
-    description: 'Unresolved errors assigned to you from the last 14 days',
+    description: 'Unresolved errors assigned to you, seen in the last 24 hours',
     async collect(gateway, account) {
       const base = 'https://sentry.io/api/0/organizations';
       const orgs = asList(await gateway.proxy({ accountId: account!.id, endpoint: `${base}/`, method: 'GET' })).map(asDict).slice(0, 3);
@@ -603,6 +694,7 @@ export const COMPOSIO_TOOLKITS: ComposioToolkit[] = [
       }
       return facts;
     },
+    keep: keepRecent('updated'),
     summarize: summarizeIssues,
   },
   {
@@ -650,10 +742,11 @@ export const PHONE_TOOLKITS: PhoneToolkit[] = [
     slug: 'apple_calendar',
     name: 'Apple Calendar',
     category: 'Apple',
-    description: "This week's events from every calendar on this iPhone. Read on the phone, no account needed",
+    description: "The day's events from every calendar on this iPhone. Read on the phone, no account needed",
     phone: 'calendar',
     async collect(phone, now, timeZone) {
-      const events = await phone.events(now, endOfWeek(now, timeZone));
+      const { from, to } = calendarRange(now, timeZone);
+      const events = await phone.events(from, to);
       return [...events]
         .sort((a, b) => (Date.parse(a.start) || 0) - (Date.parse(b.start) || 0))
         .slice(0, PHONE_EVENTS_KEPT)
@@ -667,20 +760,22 @@ export const PHONE_TOOLKITS: PhoneToolkit[] = [
           attendees: e.attendees.map((name) => clip(name, 60)).filter(Boolean).slice(0, ATTENDEES_KEPT),
         }));
     },
-    keep: keepThisWeek,
+    keep: keepOnDay,
     summarize: summarizeMeetings,
   },
   {
     slug: 'apple_reminders',
     name: 'Apple Reminders',
     category: 'Apple',
-    description: 'Open reminders and due dates across your lists. Read on the phone, no account needed',
+    description: 'Reminders due today or overdue, across your lists. Read on the phone, no account needed',
     phone: 'reminders',
     async collect(phone, now, timeZone) {
       const reminders = await phone.reminders();
       const time = (due: string | null) => (due ? Date.parse(due) || Infinity : Infinity);
+      // Only reminders due by the end of tomorrow can be due on a brief's day.
+      const last = startOfDay(now, timeZone, 2).getTime();
       return reminders
-        .filter((r) => clip(r.title))
+        .filter((r) => clip(r.title) && time(r.due) < last)
         .sort((a, b) => time(a.due) - time(b.due))
         .slice(0, PHONE_REMINDERS_KEPT)
         .map((r) => {
@@ -695,6 +790,7 @@ export const PHONE_TOOLKITS: PhoneToolkit[] = [
           };
         });
     },
+    keep: keepDue,
     summarize: summarizeTasks,
   },
 ];

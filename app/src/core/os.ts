@@ -130,6 +130,7 @@ export function createOs(deps: OsDeps) {
     gateway,
     accounts,
     phone: deps.phone,
+    warm: () => deps.localModel?.()?.warm?.() ?? null,
     composer: () => {
       const config = aiConfig();
       return config ? (deps.createComposer ? deps.createComposer(config) : createComposer(config)) : null;

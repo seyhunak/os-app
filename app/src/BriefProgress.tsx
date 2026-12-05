@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, Text, View, type ScrollViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ProgressStep } from './core/compose';
+import { Markdown } from './Markdown';
 import { ErrorNote, F, R, display, useColors } from './ui';
 
 export type { ProgressStep };
@@ -43,6 +44,7 @@ export function BriefProgress({ visible, title, steps, error, onClose }: {
   const [now, setNow] = useState(Date.now());
   const scroll = useRef<ScrollViewInstance>(null);
   const finished = steps.some((s) => s.key === 'finish' && s.state === 'done');
+  const writing = steps.some((s) => s.state === 'running' && s.preview);
   const working = !finished && !error;
 
   useEffect(() => {
@@ -74,14 +76,21 @@ export function BriefProgress({ visible, title, steps, error, onClose }: {
               <Text style={{ color: c.muted, fontFamily: F.mono, fontSize: 13 }}>{elapsed(now - started.current)}</Text>
             </View>
             <Text style={{ color: c.muted, fontFamily: F.sans, fontSize: 13, lineHeight: 18 }}>
-              {error ? 'Something went wrong.' : finished ? 'Done. Opening your brief.' : 'Reading your tools, then weighing everything against your goals.'}
+              {error ? 'Something went wrong.' : finished ? 'Done. Opening your brief.' : writing ? 'Writing your brief. It appears below as it comes.' : 'Reading your tools, then weighing everything against your goals.'}
             </Text>
           </View>
           <ScrollView ref={scroll} onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: true })} contentContainerStyle={{ padding: 20, gap: 12 }}>
             {steps.length ? steps.map((step) => (
-              <View key={step.key} accessibilityLiveRegion={step.state === 'running' ? 'polite' : 'none'} style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start' }}>
-                <Mark state={step.state} />
-                <Text style={{ flex: 1, color: step.state === 'skip' ? c.muted : c.text, fontFamily: step.state === 'running' ? F.sansMedium : F.sans, fontSize: 15, lineHeight: 21 }}>{step.text}</Text>
+              <View key={step.key} style={{ gap: 10 }}>
+                <View accessibilityLiveRegion={step.state === 'running' && !step.preview ? 'polite' : 'none'} style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start' }}>
+                  <Mark state={step.state} />
+                  <Text style={{ flex: 1, color: step.state === 'skip' ? c.muted : c.text, fontFamily: step.state === 'running' ? F.sansMedium : F.sans, fontSize: 15, lineHeight: 21 }}>{step.text}</Text>
+                </View>
+                {step.state === 'running' && step.preview ? (
+                  <View style={{ marginLeft: 32, paddingLeft: 12, borderLeftWidth: 2, borderColor: c.line }}>
+                    <Markdown source={step.preview} />
+                  </View>
+                ) : null}
               </View>
             )) : (
               <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>

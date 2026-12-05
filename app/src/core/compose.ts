@@ -17,7 +17,10 @@ import { BRIEF_TOKENS, gemmaPrompt, GEMMA_STOP, LOCAL_MODEL } from './models';
  * `complete` takes a finished prompt in the model's own chat format.
  */
 export interface LocalModel {
-  complete(request: { prompt: string; maxTokens: number; stop: string[]; temperature: number }): Promise<{ text: string; finish: 'stop' | 'length' }>;
+  /** `onText` is told the text so far, as the model writes it. */
+  complete(request: { prompt: string; maxTokens: number; stop: string[]; temperature: number; onText?(text: string): void }): Promise<{ text: string; finish: 'stop' | 'length' }>;
+  /** Loads the model ahead of use, so it's ready by the time the tools are read. */
+  warm?(): Promise<void>;
 }
 export interface AiConfig {
   model: LocalModel;
@@ -61,6 +64,8 @@ export interface ProgressStep {
   key: string;
   text: string;
   state: 'running' | 'done' | 'warn' | 'skip';
+  /** The brief so far, while the model writes it. */
+  preview?: string;
 }
 export type OnProgress = (step: ProgressStep) => void;
 
@@ -151,8 +156,8 @@ Goals have no scores.
 ### Source Summaries
 One bullet for each tool in source_data that has items. One or two short sentences: what it adds up to and whether it touches a goal. Never list items one by one.
 - Tool name: summary
-For Gmail and Outlook, the data is the last 5 emails: say who is writing and about what, as one thought.
-For Google Calendar and Calendly, the data is this week only: give the main meeting topics and who attends.
+For Gmail and Outlook, the data is up to 5 emails from the last 24 hours: say who is writing and about what, as one thought.
+For calendars, the data is the brief's day only: give the main meeting topics and who attends.
 For every other tool, including Hacker News: the theme, and the one thing worth knowing if there is one.
 ### Sources
 ${SOURCES_MARKER}
@@ -189,17 +194,61 @@ export function renderUserPrompt(input: BriefInput, maxChars = PROMPT_CHARS): st
   }
 }
 
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+
+/** An ISO time as the user reads it, such as "Fri 5 Dec 09:30", in their timezone. */
+function localTime(iso: string, timeZone: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return iso;
+  try {
+    return new Intl.DateTimeFormat('en-GB', { timeZone, weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at).replace(',', '');
+  } catch {
+    return iso;
+  }
+}
+
+/** A field's value as short text, or null when there's nothing to say. */
+function fieldText(value: unknown, timeZone: string): string | null {
+  if (value === null || value === undefined || value === false || value === '') return null;
+  if (typeof value === 'string') return ISO_TIME.test(value) ? localTime(value, timeZone) : value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (Array.isArray(value)) {
+    const parts = value.map((v) => fieldText(v, timeZone)).filter((v): v is string => Boolean(v));
+    return parts.length ? parts.join(', ') : null;
+  }
+  return JSON.stringify(value);
+}
+
+/**
+ * One item as one line, "key: value; key: value", leaving out empty fields. A true flag, such as
+ * unread, is just its name. Far fewer tokens than JSON, so the model starts writing sooner.
+ */
+function itemLine(item: unknown, timeZone: string): string {
+  if (!item || typeof item !== 'object') return String(item);
+  return Object.entries(item as Record<string, unknown>)
+    .map(([key, value]) => (value === true ? key : ((text) => (text === null ? null : `${key}: ${text}`))(fieldText(value, timeZone))))
+    .filter(Boolean)
+    .join('; ');
+}
+
+/** Each tool by name, with its items one per line. */
+function renderSourceData(named: Array<[string, unknown[]]>, timeZone: string): string {
+  if (!named.length) return 'No tools were read.';
+  return named.map(([name, items]) => `${name} (${items.length}):\n${items.length ? items.map((i) => `- ${itemLine(i, timeZone)}`).join('\n') : '- nothing'}`).join('\n\n');
+}
+
 function renderPrompt(input: BriefInput): string {
   const updates = input.updates.map((u) => `- ${u.at}: ${escapeTags(u.text)}`).join('\n');
   // Tool names rather than ids, so the model can label each signal's source.
-  const named = Object.fromEntries(Object.entries(input.facts).map(([slug, items]) => [input.sources.find((s) => s.toolkit === slug)?.name ?? slug, items]));
+  const named = Object.entries(input.facts).map(([slug, items]): [string, unknown[]] => [input.sources.find((s) => s.toolkit === slug)?.name ?? slug, items]);
+  const day = input.kind === 'night' ? "tomorrow's" : "today's";
   return [
     `Today is ${input.weekday ? `${input.weekday}, ` : ''}${input.date}${input.time ? `, and it is ${input.time} in ${input.timezone}` : ''}. Write the ${input.kind} brief.`,
     `<energy_profile>\n${ENERGY_PEAK_LABEL[input.energyPeak ?? DEFAULT_ENERGY_PEAK]}: ${ENERGY_PEAK_PROFILE[input.energyPeak ?? DEFAULT_ENERGY_PEAK]}\n</energy_profile>`,
     `<goals>\n${escapeTags(input.goals.trim()) || 'No goals this week. Write "insufficient evidence" under Goal Progress and suggest setting this week\'s Big 3 in the Goals tab.'}\n</goals>`,
     `<updates>\n${updates || 'None yet.'}\n</updates>`,
     input.previousNote ? `<note_from_last_brief>\n${escapeTags(input.previousNote)}\n</note_from_last_brief>` : '',
-    `<source_data>\n${escapeTags(JSON.stringify(named, null, 1))}\n</source_data>`,
+    `<source_data>\nOnly ${day} events, tasks due ${input.kind === 'night' ? 'tomorrow' : 'today'} or overdue, and activity from the last 24 hours.\n\n${escapeTags(renderSourceData(named, input.timezone))}\n</source_data>`,
   ].filter(Boolean).join('\n\n');
 }
 
@@ -242,16 +291,33 @@ export function extractSourceSummaries(markdown: string): { body: string; summar
 /** The model's text, without anything it wrote inside thinking tags. */
 const clean = (text: string) => text.replace(/<think>[\s\S]*?<\/think>/g, '').replace(new RegExp(`${GEMMA_STOP}[\\s\\S]*$`), '').trim();
 
+/** How often the progress view is shown the brief so far, so streaming doesn't flood the screen. */
+const PREVIEW_EVERY_MS = 250;
+
+/** The brief so far as the progress view shows it: no thinking, no sources marker, no stop token. */
+export const previewText = (text: string) => clean(text.replace(/<think>[\s\S]*$/, '')).replace(/^.*\{\{SOURCES\}\}.*$\n?/m, '').trim();
+
 /** Ranks the day with the model on this phone. Nothing leaves the phone. */
 export const createComposer = (config: AiConfig): Composer => async (input, progress) => {
   const key = 'model:brief';
-  progress?.({ key, text: `${LOCAL_MODEL.name} is weighing everything against your goals, on this phone`, state: 'running' });
+  const reading = `${LOCAL_MODEL.name} is weighing everything against your goals, on this phone`;
+  progress?.({ key, text: reading, state: 'running' });
+  let shownAt = 0;
+  const onText = (so: string) => {
+    const at = Date.now();
+    if (at - shownAt < PREVIEW_EVERY_MS) return;
+    const preview = previewText(so);
+    if (!preview) return;
+    shownAt = at;
+    progress?.({ key, text: `${LOCAL_MODEL.name} is writing your brief`, state: 'running', preview });
+  };
   try {
     const { text, finish } = await config.model.complete({
       prompt: gemmaPrompt(`${SHARED_RULES}\n\n${STRUCTURE[input.kind]}`, renderUserPrompt(input)),
       maxTokens: MAX_OUTPUT_TOKENS,
       stop: [GEMMA_STOP],
       temperature: 0.3,
+      onText,
     });
     const brief = clean(text);
     if (finish === 'length') throw new Error('the model ran out of room for the brief');
