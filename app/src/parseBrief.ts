@@ -72,6 +72,76 @@ export interface ParsedBrief {
 const ARROW = /\s*(?:→|->)\s*/;
 const clean = (text: string) => text.replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
 const bullets = (text: string) => text.split('\n').map((l) => l.trim()).filter((l) => /^[-*]\s/.test(l)).map((l) => l.replace(/^[-*]\s+/, ''));
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** A blank the model copied from its instructions instead of a tool's name, such as "[Source]". */
+const PLACEHOLDER = /^\[\s*<?\s*(?:source|tool)\s*>?\s*\]\s*/i;
+
+/**
+ * Mends a line's opening when the model slips: drops a copied "[Source]", and brackets a tool
+ * name written with only its closing bracket or with a colon, as in "Apple Reminders] German A1".
+ */
+export function tidyOpening(text: string, knownSources: string[] = []): string {
+  let line = text.replace(PLACEHOLDER, '');
+  for (const name of knownSources) {
+    const opening = new RegExp(`^\\[?${escapeRegExp(name)}\\s*[\\]:]\\s*`, 'i');
+    if (opening.test(line)) return `[${name}] ${line.replace(opening, '')}`;
+  }
+  const unopened = line.match(/^([^[\]→|]{1,40})\]\s*/);
+  if (unopened) line = `[${unopened[1]!.trim()}] ${line.slice(unopened[0].length)}`;
+  return line;
+}
+
+const TITLE_KEYS = new Set(['title', 'task', 'subject', 'deal', 'text', 'chat']);
+const FIELD = /^\s*([a-z_]+)\s*:\s*(.+?)\s*$/i;
+const FLAG = /^\s*([a-z_]+)\s*$/i;
+
+/** "German A1, due 2026-12-05 00:00, overdue" from the fields the model copied out of its data. */
+function fieldsAsWords(parts: string[], title?: string): string | null {
+  let name = title?.trim() ?? '';
+  const extras: string[] = [];
+  for (const part of parts) {
+    const field = part.match(FIELD);
+    if (field) {
+      const [, key, value] = field;
+      if (!name && TITLE_KEYS.has(key!.toLowerCase())) name = value!;
+      else if (/^(due|closes|from|start|date|when)$/i.test(key!)) extras.push(`${key!.toLowerCase()} ${value}`);
+      continue;
+    }
+    const flag = part.match(FLAG);
+    if (flag && /^(overdue|unread|important|all_?day)$/i.test(flag[1]!)) extras.push(flag[1]!.toLowerCase().replace('_', ' '));
+  }
+  return name ? [name, ...extras].join(', ') : null;
+}
+
+/**
+ * Turns fields the model copied from its data into plain words: "task: German A1; due: 2026-12-05;
+ * overdue" or "German A1 (due: Fri 5 Dec; list: Inbox; overdue)" both read "German A1, due …, overdue".
+ */
+export function plainWords(text: string): string {
+  const wrapped = text.match(/^(.+?)\s*\(([^()]*\b[a-z_]+\s*:[^()]*)\)\s*(.*)$/i);
+  if (wrapped) {
+    const words = fieldsAsWords(wrapped[2]!.split(';'), wrapped[1]);
+    if (words) return `${words}${wrapped[3] ? ` ${wrapped[3]}` : ''}`.trim();
+  }
+  if (FIELD.test(text.split(';')[0] ?? '') && text.includes(';')) {
+    // Prose after the last field, as in "…; overdue. This shows…", is kept as it is.
+    const parts = text.split(';');
+    const last = parts.pop()!;
+    const prose = last.match(/^([^.]*?)\.\s+(.+)$/);
+    const words = fieldsAsWords([...parts, prose ? prose[1]! : last]);
+    if (words) return prose ? `${words}. ${prose[2]}` : words;
+  }
+  return text;
+}
+
+/** A fact with no arrow: its first sentence is the fact, and the rest says what it means. */
+function splitFact(fact: Priority): Priority {
+  if (fact.action) return fact;
+  const at = fact.headline.search(/(?<=[.!?])\s+(?=[A-Z])/);
+  if (at < 0) return fact;
+  return { ...fact, headline: fact.headline.slice(0, at).trim(), action: fact.headline.slice(at).trim() };
+}
 
 /** Older briefs kept their sources in a table, which doesn't read well on a phone. */
 function sourcesAsText(section: string): string {
@@ -104,6 +174,10 @@ function sectionsOf(markdown: string): Map<string, string> {
 
 export function parsePriority(line: string, knownSources: string[] = []): Priority {
   let text = clean(line);
+  // Before the status marks come off, so a slip after them is mended too.
+  // Goal health marks belong to Goal Progress, not here.
+  text = text.replace(/\s*[🟢🟡🔴⚪]\uFE0F?/gu, '').trim();
+  text = text.replace(/^((?:🔥|⚡️?)\s*)?(.*)$/su, (_, mark: string | undefined, rest: string) => `${mark ?? ''}${tidyOpening(rest, knownSources)}`);
   const whenMatch = text.match(/\|?\s*When:\s*([^|]+)/i);
   if (whenMatch) text = text.replace(whenMatch[0], ' ').trim();
   const goalMatch = text.match(/\|?\s*\[?Goal:\s*([^|\]→]+)\]?/i);
@@ -130,7 +204,7 @@ export function parsePriority(line: string, knownSources: string[] = []): Priori
 
   const [first, ...rest] = text.split(ARROW);
   // Sometimes the model puts the whole subject in the brackets, leaving nothing for the headline.
-  const headline = first!.trim() || source?.[1]?.trim() || '';
+  const headline = plainWords(first!.trim() || source?.[1]?.trim() || '');
   return {
     source: first!.trim() ? source?.[1]?.trim() ?? null : null,
     goal: unaligned ? null : named?.replace(/^\[|\]$/g, '') || null,
@@ -177,15 +251,15 @@ export function parsePlanBlock(line: string): PlanBlock | null {
   };
 }
 
-function parseNoise(line: string): NoiseItem {
-  let text = clean(line);
+function parseNoise(line: string, knownSources: string[] = []): NoiseItem {
+  let text = tidyOpening(clean(line), knownSources);
   const source = text.match(/^\[([^\]]+)\]\s*/);
   if (source) text = text.slice(source[0].length);
   const [item, ...rest] = text.replace(/[[\]]/g, '').split(ARROW);
   const [scored = '', ...why] = rest.join(' ').split('|');
   const reason = why.join('|').replace(/^\s*reason:\s*/i, '').trim();
   const score = scored.match(/^\s*(?:score:?\s*)?(\d{1,3})\b/i);
-  return { item: item!.trim(), source: source?.[1]?.trim() ?? null, reason: reason || null, score: score ? Number(score[1]) : null };
+  return { item: plainWords(item!.trim()), source: source?.[1]?.trim() ?? null, reason: reason || null, score: score ? Number(score[1]) : null };
 }
 
 const STATUS: Array<[RegExp, Exclude<GoalStatus, null>]> = [
@@ -234,7 +308,7 @@ export function parseBrief(markdown: string, knownSources: string[] = []): Parse
   const focusItems = bullets(focusRaw).map((line) => parsePriority(line, [...knownSources, 'Goals'])).filter(isRealWork);
   const notice = markdown.split('\n').find((l) => l.trim().startsWith('>'))?.replace(/^\s*>\s*/, '').trim() ?? null;
   const plan = bullets(sections.get('day plan') ?? '').map(parsePlanBlock).filter((b): b is PlanBlock => b !== null && Boolean(b.task));
-  const grounding = bullets(sections.get('grounding') ?? '').map((line) => parsePriority(line, [...knownSources, 'Goals'])).filter((g) => g.headline);
+  const grounding = bullets(sections.get('grounding') ?? '').map((line) => splitFact(parsePriority(line, [...knownSources, 'Goals']))).filter((g) => g.headline);
   const empty: ParsedBrief = { structured: false, notice, greeting, grounding: [], focusItems: [], focus: null, plan: [], priorities: [], prioritiesText: null, noise: [], goals: [], goalsText: null, sources: null, note: null };
   if (prioritiesRaw === undefined) return empty;
 
@@ -262,7 +336,9 @@ export function parseBrief(markdown: string, knownSources: string[] = []): Parse
     priorities: ranked ? priorities : [],
     prioritiesText: ranked ? null : signalsPart.trim() || null,
     // The model sometimes repeats a signal here, so anything already a signal is dropped.
-    noise: bullets(`${noisePart}\n${sections.get('left out') ?? ''}`).map(parseNoise)
+    noise: bullets(`${noisePart}\n${sections.get('left out') ?? ''}`).map((line) => parseNoise(line, knownSources))
+      // "Nothing left out." and "None." aren't items.
+      .filter((n) => n.item && !/^(none|nothing(\s+(was\s+)?left out)?)\b/i.test(n.item))
       .filter((n) => !/already (included|listed|a signal)/i.test(n.reason ?? '') && !priorities.some((p) => n.item.includes(p.headline))),
     goals,
     goalsText: extras || null,

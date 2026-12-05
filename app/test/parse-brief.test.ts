@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { currentBlock, parseBrief, parseGoal, parsePlanBlock, parsePriority, toMinutes } from '../src/parseBrief';
+import { currentBlock, parseBrief, parseGoal, parsePlanBlock, parsePriority, plainWords, tidyOpening, toMinutes } from '../src/parseBrief';
 
 function project(actual: unknown, expected: unknown): unknown {
   if (!expected || typeof expected !== 'object' || Array.isArray(expected) || !actual || typeof actual !== 'object') return actual;
@@ -73,6 +73,40 @@ describe('parseGoal', () => {
 });
 
 describe('parseBrief', () => {
+  it("mends a small model's slips so every section still renders as rows", () => {
+    const known = ['Apple Reminders', 'Gmail'];
+    const md = [
+      '# Good afternoon',
+      '### Grounding',
+      '- [Goals] Ship the beta ⚪; Learn Spanish ⚪. No progress logged on either goal this morning.',
+      '- [Source] Apple Reminders: task: Spanish lesson; due: 2026-12-05 00:00; list: Inbox; overdue. This shows the lesson slipped.',
+      '### Focus',
+      '- [Source] Apple Reminders] task: Spanish lesson; due: 2026-12-05 00:00; list: Inbox; overdue → Finish lesson 4 today | Goal: Learn Spanish | When: 09:00–10:00',
+      '### Signals',
+      '- ⚡ [Source] Apple Reminders] task: Spanish lesson; due: 2026-12-05; overdue → Finish lesson 4 | Goal: Learn Spanish | Score: 70',
+      '### Left Out',
+      '- [Source] None. Nothing left out.',
+    ].join('\n');
+    const p = parseBrief(md, known);
+    assert.deepEqual(p.grounding.map((g) => [g.source, g.headline, g.action]), [
+      ['Goals', 'Ship the beta; Learn Spanish.', 'No progress logged on either goal this morning.'],
+      ['Apple Reminders', 'Spanish lesson, due 2026-12-05 00:00, overdue.', 'This shows the lesson slipped.'],
+    ]);
+    assert.deepEqual(p.focusItems.map((f) => [f.source, f.headline, f.when]), [['Apple Reminders', 'Spanish lesson, due 2026-12-05 00:00, overdue', '09:00–10:00']]);
+    assert.deepEqual(p.priorities.map((f) => [f.source, f.headline, f.level, f.score]), [['Apple Reminders', 'Spanish lesson, due 2026-12-05, overdue', 'supporting', 70]]);
+    assert.deepEqual(p.noise, []);
+  });
+
+  it('turns copied data fields into plain words, and leaves normal text alone', () => {
+    assert.equal(plainWords('Contract (from: Pat; date: Fri 6 Nov 09:15; unread)'), 'Contract, from Pat, date Fri 6 Nov 09:15, unread');
+    assert.equal(plainWords('subject: Invoice; from: Pat'), 'Invoice, from Pat');
+    assert.equal(plainWords('Reply to Pat about the contract'), 'Reply to Pat about the contract');
+    assert.equal(plainWords('Lunch (with Sam)'), 'Lunch (with Sam)');
+    assert.equal(tidyOpening('[Source] Gmail] Contract', ['Gmail']), '[Gmail] Contract');
+    assert.equal(tidyOpening('[Gmail] Contract', ['Gmail']), '[Gmail] Contract');
+    assert.equal(tidyOpening('Notion] Roadmap'), '[Notion] Roadmap');
+  });
+
   it('reads the grounding facts, with source, meaning and goal', () => {
     const md = '# Good morning\n### Grounding\n- [Goals] Two of the Big 3 moved yesterday → the pitch is behind | Goal: Raise a seed round\n- [Gmail] Sam asked for the deck at 09:12 → he needs it before Friday | Goal: Raise a seed round\n### Signals\nNo signals today.\n';
     const { grounding } = parseBrief(md, ['Gmail']);

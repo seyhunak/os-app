@@ -9,7 +9,7 @@
 
 A short daily brief from your own tools: what matters, what to drop, and what to do next.
 
-OS reads your email, calendar and work tools through [Composio](https://composio.dev), and your iPhone's own Apple Calendar and Reminders on the phone, ranks what it finds against your goals with an AI model that runs on the phone itself, Gemma 3 4B, and writes a brief on a schedule you choose. It runs entirely on your iPhone or Android phone. There's no server to run, no Mac or VPN to keep on, and no AI service to pay for.
+OS reads your email, calendar and work tools through [Composio](https://composio.dev), and your iPhone's own Apple Calendar and Reminders on the phone, ranks what it finds against your goals with an AI model that runs on the phone itself, Qwen 3.5 4B, and writes a brief on a schedule you choose. It runs entirely on your iPhone or Android phone. There's no server to run, no Mac or VPN to keep on, and no AI service to pay for.
 
 **Fewer things. Better choices. More execution. Clear evidence.**
 
@@ -26,7 +26,7 @@ Its **Goals** tab holds your [Weekly Big 3](#goals-weekly-big-3): up to three th
 │   schedules, 7-day pull cache            │ HTTPS│ read-only                │
 │ - local reminders: briefs and goals      │      ├──────────────────────────┤
 │ - brief rules, collectors, ranking       │ ───▶ │ One-time downloads:      │
-│ - Gemma 3 4B (llama.rn): writes briefs   │ once │ Gemma (Ollama registry), │
+│ - Qwen 3.5 4B (llama.rn): writes briefs  │ once │ Qwen (Ollama registry),  │
 │ - Phonon: reads briefs aloud (iOS)       │      │ Phonon (GitHub)          │
 │ - EventKit: Apple Calendar, Reminders    │      │                          │
 └──────────────────────────────────────────┘      └──────────────────────────┘
@@ -34,15 +34,15 @@ Its **Goals** tab holds your [Weekly Big 3](#goals-weekly-big-3): up to three th
 
 - **Everything is on the phone.** The app holds your Composio key in the system keychain and keeps its data in SQLite on the device. Its core (`app/src/core/`) reads your tools, writes briefs and keeps the once-a-day budget.
 - **Apple Calendar and Reminders stay on the phone.** On an iPhone they're read through EventKit, with the phone's permission instead of a Composio account, and what they hold is never sent anywhere.
-- **The AI runs on the phone too.** Briefs are written by Gemma 3 4B, running on the phone's GPU. Nothing you read or write goes to an AI service. See [The AI model](#the-ai-model).
-- **One service, over HTTPS.** The phone calls Composio's REST API to read your tools. The only other connections are the one-time model downloads: Gemma from Ollama's registry, and the Phonon voice from GitHub.
+- **The AI runs on the phone too.** Briefs are written by Qwen 3.5 4B, running on the phone's GPU. Nothing you read or write goes to an AI service. See [The AI model](#the-ai-model).
+- **One service, over HTTPS.** The phone calls Composio's REST API to read your tools. The only other connections are the one-time model downloads: Qwen from Ollama's registry, and the Phonon voice from GitHub.
 - **Schedules use reminders.** A phone can't run a job at an exact time, so at each scheduled time you get a notification, and the brief is written when you open it or the app. See [Schedules](#schedules).
 
 ## How it works
 
 1. **Authorize Composio.** The app opens Composio in your browser, and you paste your API key once. Composio has no sign-in that can hand a key to an app. It handles sign-in to your tools, so OS never sees those passwords.
 2. **Choose your tools.** 25 tools in 9 categories, from Apple Calendar, Gmail and Google Calendar to Jira, Salesforce and Hacker News (see [What gets read](#what-gets-read-and-where-it-goes)). Apple Calendar and Apple Reminders are read on the iPhone itself, so you allow access when iOS asks rather than connect an account. Only the tools you select are read; the rest are skipped, even if they're connected in Composio.
-3. **Get a brief.** An AI model picks the 3 things to do first, scores each item against this week's goals, set in the Goals tab, and drops the noise. The model runs on your phone, so download it once in Settings → Model or at the end of onboarding (2.5 GB).
+3. **Get a brief.** An AI model picks the 3 things to do first, scores each item against this week's goals, set in the Goals tab, and drops the noise. The model runs on your phone, so download it once in Settings → Model or at the end of onboarding (2.6 GB).
 4. **Set your Big 3.** In the Goals tab, write up to three things you want done this week. Every brief ranks against them.
 5. **Choose a schedule.** Pick morning, afternoon, evening or night briefs, the time and the days. At that time the phone reminds you, and the brief is written when you open it.
 
@@ -104,7 +104,7 @@ The Goals tab holds up to three things you want done this week, one line each. T
 - **Energy:** when you're sharpest, which shapes the day plan. Early bird (sharpest 06:00–10:00), Standard (09:00–12:00, the default) or Night owl (16:00–22:00, slow mornings). It's saved as soon as you pick it, and collapses to its name.
 - **Tools:** collapses to how many tools you've selected, and starts open when none are. Tap it to expand. Inside, tools are grouped by category, with the categories and the tools in each listed A to Z. Each category shows how many of its tools you've selected, such as "code 2/5". **Apple** comes first, with Apple Calendar and Apple Reminders, the tools read on the iPhone itself: tick one and allow access when iOS asks. If you said no, its card offers **Open Settings**, since iOS only asks once. Tick any other tool to use it, and connect it through Composio if it isn't connected yet. The Apple group appears on iPhone only.
 - **Keys:** your Composio API key, kept in the phone's Keychain or Keystore. Once set, the section collapses to "Composio connected".
-- **Model:** downloads Gemma 3 4B, the model that writes your briefs, and shows its progress. You can remove it here too. Until it's on the phone the section starts open; then it collapses to "Gemma 3 4B · on this phone". See [The AI model](#the-ai-model).
+- **Model:** downloads Qwen 3.5 4B, the model that writes your briefs, and shows its progress. You can remove it here too. Until it's on the phone the section starts open; then it collapses to "Qwen 3.5 4B · on this phone". See [The AI model](#the-ai-model).
 - **Voice:** downloads Phonon, the voice that reads briefs aloud, and picks one of its 13 voices. See [Voice](#voice). Collapses to the voice, such as "Phonon · Phonon".
 - **Your data:** what the app stores, and the button that erases it. See [Your data](#your-data).
 
@@ -228,27 +228,27 @@ Your briefs are written by a model that runs on your phone. Nothing you read or 
 
 | | |
 |---|---|
-| Model | `gemma3:4b` from Ollama's registry: the same GGUF file `ollama pull gemma3:4b` fetches, text only |
-| Weights | Q4_K_M, 2,499,012,288 bytes (2.5 GB) |
+| Model | `qwen3.5:4b` from Ollama's registry: the same GGUF file `ollama pull qwen3.5:4b` fetches, text only, without the image projector |
+| Weights | 2,648,593,216 bytes (2.6 GB) |
 | Pinned by | `sha256:f06e91e18fc74295d0c781bf91622508c75655e2c18ed869d52447ffe1e667e1` |
 | Runtime | llama.cpp through [llama.rn](https://github.com/mybigday/llama.rn), on the GPU (Metal on iPhone) |
 | Context | 16,384 tokens |
 
-**Downloading it.** Go to **Settings → Model**, or the last onboarding step, and tap download. The file comes from `https://registry.ollama.ai/v2/library/gemma3/blobs/<digest>`.
+**Downloading it.** Go to **Settings → Model**, or the last onboarding step, and tap download. The file comes from `https://registry.ollama.ai/v2/library/qwen3.5/blobs/<digest>`. Downloading it also removes Gemma 3 4B, the model earlier versions used, to give its space back.
 
-- **Space first.** The app checks for 2.8 GB free before it starts.
+- **Space first.** The app checks for 2.9 GB free before it starts.
 - **Only a whole file is used.** The download lands in a `.part` file and is moved into place only when its size matches.
 - **Keep the app open while it downloads.** Wi-Fi is best.
 - **Remove it** in the same place. Erasing everything removes it too.
 - **"Write my brief" waits for it.** The button stays disabled until the model is on the phone.
 
-**Memory and speed.** Gemma 3's sliding-window attention keeps the long context cheap, so the model needs about 3 GB while it's loaded. The app asks iOS for the increased-memory-limit and extended-virtual-addressing entitlements, set in `app/app.json`, so it can hold that. The model is unloaded 3 minutes after its last use. Expect a brief to take a minute or two on a recent iPhone.
+**Memory and speed.** Qwen 3.5 keeps full attention on only one layer in four, so the long context is cheap and the model needs about 3 GB while it's loaded. The app asks iOS for the increased-memory-limit and extended-virtual-addressing entitlements, set in `app/app.json`, so it can hold that. The model is unloaded 3 minutes after its last use. Expect a brief to take a minute or two on a recent iPhone.
 
-**Fitting the prompt.** The prompt uses Gemma's chat format, with OS's instructions opening your turn. The answer can be up to 3,000 tokens. If your tool data is too long for the rest of the context, it's trimmed evenly across sources, oldest items first, so the prompt and the answer always fit.
+**Fitting the prompt.** The prompt uses Qwen's ChatML format, with OS's instructions as the system turn and thinking turned off, so the model writes the brief straight away. The answer can be up to 4,500 tokens. If your tool data is too long for the rest of the context, it's trimmed evenly across sources, oldest items first, so the prompt and the answer always fit.
 
 How a brief is written:
 
-1. **Needs the model.** Without it no brief is written, and the app says: "Download Gemma 3 4B in Settings, under Model, to write a brief." Every brief is ranked by the model; OS never writes an unranked list.
+1. **Needs the model.** Without it no brief is written, and the app says: "Download Qwen 3.5 4B in Settings, under Model, to write a brief." Every brief is ranked by the model; OS never writes an unranked list.
 2. **Loads it,** if it isn't loaded already, then writes the brief on the phone.
 3. **Otherwise no brief.** If the model fails, the brief isn't written, and the progress sheet says why, such as "the model couldn't be loaded" (remove it and download it again) or "the phone ran out of memory for the model" (close other apps and try again).
 
@@ -273,7 +273,7 @@ app/              Expo app for iOS and Android.
 app/src/core/     What runs a brief: the SQLite store, collectors, Composio calls, prompts and schedules. No AI network calls.
 app/src/core/phone.ts    What the core reads from the phone itself: calendar events and reminders.
 app/src/phone.ts         Apple Calendar and Reminders through EventKit (expo-calendar), iOS only.
-app/src/core/models.ts   The on-device model's definition and Gemma's prompt format.
+app/src/core/models.ts   The on-device model's definition and Qwen's prompt format.
 app/src/core/compose.ts  Brief prompts and the composer.
 app/src/screens/  The Today, Goals, Schedule and Settings screens, and onboarding.
 app/src/core/big3.ts  The Weekly Big 3: weeks, the goals a brief reads, and goal reminders.
@@ -321,7 +321,7 @@ Reporting a security problem? See [SECURITY.md](SECURITY.md).
 - The app needs a development or store build (`npm run ios`), since the model and the voice are native modules. It doesn't work in Expo Go.
 - A brief takes a minute or two on the phone. The model needs about 3 GB of memory while it writes, so it wants a phone with 6 GB of RAM or more.
 - A 4B model can misjudge goal status, so check it before acting.
-- No brief is written until the model is downloaded (2.5 GB).
+- No brief is written until the model is downloaded (2.6 GB).
 - Reading aloud is iOS only (iOS 18 or newer), and English only.
 - Google Drive, Trello, Jira and GitLab haven't been tried on real accounts yet, and neither have Calendly and HubSpot with real bookings or deals. Salesforce, ClickUp, Microsoft To Do, Microsoft Teams, Zoom and Sentry are new and untested on real accounts, and Composio's default sign-in may not grant what some of them need to read, such as Teams chats or Sentry events. A tool that fails is named in the brief.
 - Calendars cover this week only, through Sunday, so next week's meetings don't appear until Monday. Email covers your last 5 from the last 3 days.

@@ -9,7 +9,7 @@ import {
 import type { Kind, Store } from '../src/core/db';
 import { createOs, OsError, type ScheduleInput } from '../src/core/os';
 import { redact } from '../src/core/redact';
-import { BRIEF_TOKENS, gemmaPrompt, LOCAL_MODEL, modelUrl } from '../src/core/models';
+import { BRIEF_TOKENS, chatPrompt, LOCAL_MODEL, modelUrl } from '../src/core/models';
 import { memoryStore } from './helpers';
 
 const NOW = new Date('2026-11-06T06:00:00Z');
@@ -121,17 +121,17 @@ describe('credentials', () => {
 describe('the model on this phone', () => {
   const input: BriefInput = { kind: 'morning', date: 'd', timezone: 'UTC', goals: '', previousNote: null, updates: [], sources: [], facts: {} };
 
-  it('is gemma3:4b from Ollama, pinned by digest and size', () => {
-    assert.equal(LOCAL_MODEL.id, 'gemma3:4b');
-    assert.equal(modelUrl(), 'https://registry.ollama.ai/v2/library/gemma3/blobs/sha256:f06e91e18fc74295d0c781bf91622508c75655e2c18ed869d52447ffe1e667e1');
-    assert.equal(LOCAL_MODEL.bytes, 2_499_012_288);
+  it('is qwen3.5:4b from Ollama, pinned by digest and size', () => {
+    assert.equal(LOCAL_MODEL.id, 'qwen3.5:4b');
+    assert.equal(modelUrl(), 'https://registry.ollama.ai/v2/library/qwen3.5/blobs/sha256:a9d0a3e1d8c91732a3812becd31f8d4a8ff57414903f226306069f0437e2ac50');
+    assert.equal(LOCAL_MODEL.bytes, 2_648_593_216);
   });
 
   it('says whether the model is downloaded, and uses it for briefs', async () => {
     const store = newStore();
     let model: LocalModel | null = null;
     const os = createOs({ store, createGateway: () => fakeGateway().gateway, now: () => NOW, localModel: () => model });
-    like(await os.status(), { model: { id: 'gemma3:4b', name: 'Gemma 3 4B', installed: false } });
+    like(await os.status(), { model: { id: 'qwen3.5:4b', name: 'Qwen 3.5 4B', installed: false } });
     model = stubModel(`# Good morning\n### Focus\n- Ship\n${SOURCES_MARKER}`);
     like(await os.status(), { model: { installed: true } });
     const brief = await os.generateBrief('morning');
@@ -139,14 +139,14 @@ describe('the model on this phone', () => {
     assert.match(brief.markdown, /# Good morning/);
   });
 
-  it("writes the prompt in Gemma's format, with the instructions opening the user turn", async () => {
+  it("writes the prompt in Qwen's ChatML format, with thinking turned off", async () => {
     const model = stubModel('# Good morning\n\nBody');
     const steps: ProgressStep[] = [];
     const text = await createComposer({ model })(input, (s) => steps.push(s));
     assert.equal(text, '# Good morning\n\nBody');
-    assert.match(model.prompts[0]!, /^<start_of_turn>user\nYou write a personal operating brief[\s\S]*<source_data>[\s\S]*<end_of_turn>\n<start_of_turn>model\n$/);
-    assert.deepEqual(steps.map((s) => `${s.state}: ${s.text}`), ['running: Gemma 3 4B is weighing everything against your goals, on this phone', 'done: Gemma 3 4B ranked your day and wrote the brief']);
-    assert.equal(gemmaPrompt(' sys ', ' hi '), '<start_of_turn>user\nsys\n\nhi<end_of_turn>\n<start_of_turn>model\n');
+    assert.match(model.prompts[0]!, /^<\|im_start\|>system\nYou write a personal operating brief[\s\S]*<\|im_end\|>\n<\|im_start\|>user\n[\s\S]*<source_data>[\s\S]*<\|im_end\|>\n<\|im_start\|>assistant\n<think>\n\n<\/think>\n\n$/);
+    assert.deepEqual(steps.map((s) => `${s.state}: ${s.text}`), ['running: Qwen 3.5 4B is weighing everything against your goals, on this phone', 'done: Qwen 3.5 4B ranked your day and wrote the brief']);
+    assert.equal(chatPrompt(' sys ', ' hi '), '<|im_start|>system\nsys<|im_end|>\n<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n');
   });
 
   it('shows the brief as it is written, without the sources marker', async () => {
@@ -159,7 +159,7 @@ describe('the model on this phone', () => {
     const steps: ProgressStep[] = [];
     await createComposer({ model })(input, (s) => steps.push(s));
     const writing = steps.find((s) => s.preview);
-    assert.deepEqual(writing, { key: 'model:brief', text: 'Gemma 3 4B is writing your brief', state: 'running', preview: '# Good morning\n### Sources\n### No' });
+    assert.deepEqual(writing, { key: 'model:brief', text: 'Qwen 3.5 4B is writing your brief', state: 'running', preview: '# Good morning\n### Sources\n### No' });
     // The finished step drops the preview, since the brief itself opens next.
     assert.equal(steps.at(-1)!.preview, undefined);
   });
@@ -185,7 +185,7 @@ describe('the model on this phone', () => {
     await assert.rejects(createComposer({ model: stubModel('  ') })(input), /empty brief/);
     const steps: ProgressStep[] = [];
     await createComposer({ model: { complete: async () => { throw new Error('Failed to load model file'); } } })(input, (s) => steps.push(s)).catch(() => undefined);
-    assert.match(steps.at(-1)!.text, /couldn't be loaded. Remove Gemma 3 4B in Settings and download it again/);
+    assert.match(steps.at(-1)!.text, /couldn't be loaded. Remove Qwen 3.5 4B in Settings and download it again/);
     assert.match(describeComposeError(new Error('failed to allocate buffer')), /ran out of memory/);
   });
 
@@ -505,7 +505,7 @@ describe('brief composition', () => {
 
   it('asks for the model to be downloaded instead of writing a brief without it', async () => {
     const { os, store } = await connected({ noKey: true });
-    await assert.rejects(os.generateBrief('morning'), /Download Gemma 3 4B in Settings, under Model, to write a brief/);
+    await assert.rejects(os.generateBrief('morning'), /Download Qwen 3.5 4B in Settings, under Model, to write a brief/);
     assert.equal(store.latestBrief(), null);
   });
 
@@ -526,7 +526,11 @@ describe('brief composition', () => {
     assert.match(system, /Depth: write a full brief, not a summary\./);
     assert.match(system, /Signals holds up to 5 items/);
     assert.match(system, /Every item read from source_data appears once, as a signal or in Left Out/);
-    assert.match(system, /evidence, naming the \[Source\] and what it shows → single next action, and when in the Day Plan/);
+    assert.match(system, /<evidence: the tool or update it comes from, and what it shows> → <single next action, and when in the Day Plan>/);
+    // Blanks are marked so the model fills them instead of copying them.
+    assert.doesNotMatch(system.replace('Never write [Source] or [Tool].', ''), /\[Source\]/);
+    assert.match(system, /never "task: German A1; due: 2026-12-05"/);
+    assert.match(system, /These three lines only show the shape\. Write 10 to 16 blocks of your own/);
     assert.equal(BRIEF_TOKENS, 4_500);
   });
 
@@ -1033,7 +1037,7 @@ describe('steering toward goals', () => {
 describe('prompt', () => {
   it('labels source data with tool names', () => {
     const prompt = renderUserPrompt({ kind: 'morning', date: 'd', timezone: 'UTC', goals: '', previousNote: null, updates: [], sources: [{ toolkit: 'googlecalendar', name: 'Google Calendar', status: 'live', items: 1 }], facts: { googlecalendar: [{ title: 'Call' }] } });
-    assert.ok(prompt.includes('Google Calendar (1):\n- title: Call'));
+    assert.ok(prompt.includes('Google Calendar (1):\n- Call\n'));
     assert.ok(!prompt.includes('googlecalendar'));
   });
 
@@ -1043,7 +1047,7 @@ describe('prompt', () => {
       sources: [{ toolkit: 'gmail', name: 'Gmail', status: 'live', items: 1 }],
       facts: { gmail: [{ from: 'Pat', subject: 'Contract', date: '2026-11-06T08:15:00Z', unread: true, snippet: '', account: null, cc: [] }] },
     });
-    assert.ok(prompt.includes('Gmail (1):\n- from: Pat; subject: Contract; date: Fri 6 Nov 09:15; unread\n'), prompt);
+    assert.ok(prompt.includes('Gmail (1):\n- Contract (from: Pat; date: Fri 6 Nov 09:15; unread)\n'), prompt);
     assert.ok(!prompt.includes('{'));
     assert.match(prompt, /Only today's events, tasks due today or overdue, and activity from the last 24 hours\./);
     assert.match(renderUserPrompt({ kind: 'night', date: 'd', timezone: 'UTC', goals: '', previousNote: null, updates: [], sources: [], facts: {} }), /Only tomorrow's events, tasks due tomorrow or overdue/);

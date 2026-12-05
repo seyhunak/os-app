@@ -65,7 +65,7 @@ cd app && npx expo run:android --variant release
 
 1. **Composio.** Paste your Composio API key. It's checked with Composio, then kept in the phone's Keychain or Keystore.
 2. **Tools.** Choose what your brief reads, and connect each tool through Composio. Tools are grouped by category, A to Z, and only the ones you tick are read.
-3. **First brief.** Download Gemma 3 4B, the model that writes your briefs on the phone (2.5 GB). Keep the app open while it downloads, ideally on Wi-Fi. **Write my brief** turns on once it's there. Then set this week's Big 3 in the Goals tab.
+3. **First brief.** Download Qwen 3.5 4B, the model that writes your briefs on the phone (2.6 GB). Keep the app open while it downloads, ideally on Wi-Fi. **Write my brief** turns on once it's there. Then set this week's Big 3 in the Goals tab.
 4. **Schedule.** Add a schedule and allow notifications. At each time, the phone reminds you, and the brief is written when you open it. See [Schedules](README.md#schedules).
 
 ## Turning off the old Mac server
@@ -112,10 +112,10 @@ Then build onto your phone again, as in step 2. Your data stays on the phone acr
 |---|---|
 | "Composio didn't accept that key" | Copy the key again from Composio's Settings → Project Settings → API Keys |
 | A tool shows as failed in the brief | Reconnect it in Settings → Tools, or at [composio.dev](https://composio.dev). OS waits an hour before trying a failed tool again, unless you tap Refetch |
-| "Download Gemma 3 4B in Settings, under Model, to write a brief" | The model isn't on the phone yet. Download it in Settings → Model |
+| "Download Qwen 3.5 4B in Settings, under Model, to write a brief" | The model isn't on the phone yet. Download it in Settings → Model |
 | The model download fails, or says it was incomplete | Try again on Wi-Fi, and keep the app open until it finishes |
-| "Gemma 3 4B needs 2.8 GB free" | Free up space on the phone, then download again |
-| "The model couldn't be loaded" | Remove Gemma 3 4B in Settings → Model and download it again |
+| "Qwen 3.5 4B needs 2.9 GB free" | Free up space on the phone, then download again |
+| "The model couldn't be loaded" | Remove Qwen 3.5 4B in Settings → Model and download it again |
 | "The phone ran out of memory for the model" | Close other apps and try again. The model needs a phone with 6 GB of RAM or more |
 | A brief takes a long time | That's normal: a brief takes a minute or two on the phone |
 | The listen button says to download Phonon | Download it in Settings → Voice. Reading aloud needs iOS 18 or newer |
