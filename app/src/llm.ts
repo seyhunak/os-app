@@ -1,7 +1,7 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import { initLlama, type LlamaContext } from 'llama.rn';
 import type { LocalModel } from './core/compose';
-import { gigabytes, LOCAL_MODEL, modelUrl } from './core/models';
+import { gigabytes, LOCAL_MODEL, modelUrl, OLD_MODEL_FILES } from './core/models';
 
 /**
  * The phone's side of the model: its GGUF file on disk, and llama.cpp running it on the GPU. It's
@@ -28,7 +28,21 @@ const NEEDED_BYTES = LOCAL_MODEL.bytes + 300_000_000;
  * Downloads the model from Ollama's registry. It lands in a .part file and is moved into place
  * only once every byte is there, so a cut-off download is never loaded.
  */
+/** Removes the files of models the app no longer uses, such as Gemma 3 4B, to give their space back. */
+function removeOldModels() {
+  for (const name of OLD_MODEL_FILES) {
+    for (const file of [new File(modelDir(), name), new File(modelDir(), `${name}.part`)]) {
+      try {
+        if (file.exists) file.delete();
+      } catch {
+        // Tried again on the next download.
+      }
+    }
+  }
+}
+
 export async function downloadLocalModel(onProgress?: (fraction: number) => void): Promise<void> {
+  removeOldModels();
   const free = Paths.availableDiskSpace;
   if (free > 0 && free < NEEDED_BYTES) {
     throw new Error(`${LOCAL_MODEL.name} needs ${gigabytes(NEEDED_BYTES)} free, and this phone has ${gigabytes(free)}.`);
@@ -53,6 +67,7 @@ export async function downloadLocalModel(onProgress?: (fraction: number) => void
 export async function deleteLocalModel(): Promise<void> {
   await release();
   for (const file of [modelFile(), new File(modelDir(), `${LOCAL_MODEL.file}.part`)]) if (file.exists) file.delete();
+  removeOldModels();
 }
 
 let loaded: Promise<LlamaContext> | null = null;
@@ -101,7 +116,8 @@ export function localModel(): LocalModel | null {
             // The preview is a nicety; it never stops a brief.
           }
         } : undefined;
-        const result = await llama.completion({ prompt, n_predict: maxTokens, stop, temperature, top_k: 64, top_p: 0.95 }, onToken);
+        const { top_k, top_p } = LOCAL_MODEL.sampling;
+        const result = await llama.completion({ prompt, n_predict: maxTokens, stop, temperature, top_k, top_p }, onToken);
         return { text: result.text, finish: result.stopped_limit ? 'length' : 'stop' };
       } finally {
         idleTimer = setTimeout(() => void release(), IDLE_MS);

@@ -10,7 +10,7 @@ export function timeoutSignal(ms: number): AbortSignal {
 }
 
 export const SOURCES_MARKER = '{{SOURCES}}';
-import { BRIEF_TOKENS, gemmaPrompt, GEMMA_STOP, LOCAL_MODEL } from './models';
+import { BRIEF_TOKENS, chatPrompt, CHAT_STOP, LOCAL_MODEL } from './models';
 
 /**
  * The model that runs on this phone. The phone's side loads it with llama.cpp; tests pass a stub.
@@ -85,7 +85,7 @@ An item scoring below 60 appears only under "Left Out" (the noise), never as a s
 
 Depth: write a full brief, not a summary.
 - Fill every section. When tool data is thin, lean harder on goals, updates and note_from_last_brief: the goals' next steps still make a full Focus and Day Plan.
-- Ground every claim in the evidence: name the [Source] and the concrete detail behind it (who, what, when, how many), not a general word like "some emails" or "a few tasks".
+- Ground every claim in the evidence: name the tool it came from and the concrete detail behind it (who, what, when, how many), not a general word like "some emails" or "a few tasks".
 - After an arrow, write a full sentence or two: why it matters now and what "done" looks like. No one-word reasons.
 
 Evidence rules:
@@ -102,6 +102,8 @@ Evidence rules:
 - Track personal progress and outcomes. Leave out tool, infrastructure and system-maintenance chatter.
 - Use bullets that read well on a phone: one idea per bullet, in full sentences.
 - Formats below are shapes, not data. Every name, task, subject and goal you write comes from goals, updates, note_from_last_brief or source_data. Never invent people, lessons, invoices or meetings.
+- Words in <angle brackets> are blanks to fill. Never write a blank or its brackets as they are. [<Tool>] means the real tool name in square brackets, as it heads its list in source_data, such as [Gmail] or [Apple Reminders]. Use [Goals] for a step that comes from a goal alone. Never write [Source] or [Tool].
+- Write each item in plain words, by its title: "German A1, due today and overdue", never "task: German A1; due: 2026-12-05". Never copy the field labels from source_data.
 
 Focus is real work, never inbox chores:
 - Every Focus item moves an open goal forward. Never put an [UNALIGNED] item in Focus.
@@ -135,33 +137,34 @@ const template = (greeting: string, focus: string, plan: string, signals: string
 # ${greeting}
 ### Grounding
 What the evidence says before any advice. 4 to 6 bullets, each one fact read from goals, updates, note_from_last_brief or source_data, and what it means for a goal:
-- [Source] The fact, with who, what and when → what it means for the goal, and how urgent it is | Goal: the goal it touches
+- [<Tool>] <the fact in plain words: who, what, when> → <what it means for the goal, and how urgent it is> | Goal: <the goal it touches>
 Start with [Goals]: where this week's Big 3 stand, from the updates and the note. Then one bullet for each tool in source_data that has items. If a tool had nothing today, say so in one bullet.
 ### Focus
 ${focus} Draw them from the goals and source_data together, most important first. Exactly 3 bullets, or fewer only if the evidence holds fewer:
-- [Source] What to do → why it matters now, the evidence behind it, and what "done" looks like | Goal: the goal it moves | When: HH:MM–HH:MM
-[Source] is the tool's name from source_data. Use [Goals] when the step comes from a goal alone, with no tool item behind it. When is the Day Plan block it sits in.
+- [<Tool>] <what to do> → <why it matters now, the evidence behind it, and what "done" looks like> | Goal: <the goal it moves> | When: <HH:MM–HH:MM>
+When is the Day Plan block it sits in.
 ### Day Plan
 ${plan} One bullet per block, in time order, using 24-hour local times, 10 to 16 blocks with no gaps, the first starting at 07:00 and the last ending at 23:00:
 - HH:MM–HH:MM | High, Medium, Low or Fixed | What gets done, specifically → why this slot suits it | Goal: the goal it moves
 Use Fixed for calendar events, with their real times. Every Focus item has a block. Leave out the Goal part when a block serves none, such as lunch or a break.
 The shape, with <angle brackets> to fill from the user's own goals and source_data:
-- 07:00–08:00 | Low | Wake up, breakfast and a short walk → ease in before the sharp hours
+- 07:00–<HH:MM> | Low | <a light start: wake up, routine> → <why this slot suits it>
 - <HH:MM–HH:MM> | High | <the goal's next concrete step> → <why this slot suits it> | Goal: <the goal>
-- 22:00–23:00 | Low | Close the day: log what moved, set tomorrow's first task, lights out → winding down for sleep
+- <HH:MM>–23:00 | Low | <close the day and set up tomorrow> → <why this slot suits it>
+These three lines only show the shape. Write 10 to 16 blocks of your own, covering every hour from 07:00 to 23:00.
 ### Signals
 ${signals} Score each item against the goals, one by one, and keep only items scoring 60 or more, highest first, up to 5:
-- 🔥 or ⚡ [Source] Subject → Action, and why it matters now | Goal: the goal it serves | Score: N
-[Source] is the tool's name from source_data, in square brackets. It's never a person. The shape:
-- 🔥 [<Source>] <subject from source_data, with who and when> → <action and why now> | Goal: <the goal> | Score: <N>
+- <🔥 or ⚡> [<Tool>] <subject in plain words, with who and when> → <action, and why it matters now> | Goal: <the goal it serves> | Score: <N>
+The tool in brackets is never a person.
 If nothing reaches 60, write "No signals today."
 ### Left Out
 The noise: every other item read from source_data, scoring below 60, judged against the same goals, up to 8. Never repeat a signal here.
-- [Source] Item → score | reason it can wait or be ignored
+- [<Tool>] <item in plain words> → <score> | <reason it can wait or be ignored>
 If nothing was left out, write "Nothing left out."
 ### Goal Progress
 The health of each open goal, one bullet per goal, using its wording:
-- 🟢 on track, 🟡 needs attention, 🔴 at risk or ⚪ unknown: Goal → evidence, naming the [Source] and what it shows → single next action, and when in the Day Plan
+- <🟢 on track, 🟡 needs attention, 🔴 at risk or ⚪ unknown> <the goal> → <evidence: the tool or update it comes from, and what it shows> → <single next action, and when in the Day Plan>
+Use exactly one status mark per goal, at the start.
 Goals have no scores.
 ### Source Summaries
 One bullet for each tool in source_data that has items. One or two short sentences: what it adds up to and whether it touches a goal. Never list items one by one.
@@ -230,15 +233,24 @@ function fieldText(value: unknown, timeZone: string): string | null {
 }
 
 /**
- * One item as one line, "key: value; key: value", leaving out empty fields. A true flag, such as
- * unread, is just its name. Far fewer tokens than JSON, so the model starts writing sooner.
+ * One item as one line, its title first, then "(key: value; key: value)", leaving out empty fields.
+ * A true flag, such as unread, is just its name. Far fewer tokens than JSON, so the model starts sooner.
  */
+/** The field that names an item, written first and without its label, so the model calls the item by it. */
+const TITLE_FIELDS = ['title', 'task', 'subject', 'deal', 'text'];
+
 function itemLine(item: unknown, timeZone: string): string {
   if (!item || typeof item !== 'object') return String(item);
-  return Object.entries(item as Record<string, unknown>)
+  const entries = Object.entries(item as Record<string, unknown>);
+  const titleKey = TITLE_FIELDS.find((key) => typeof (item as Record<string, unknown>)[key] === 'string' && (item as Record<string, string>)[key]!.trim());
+  const details = entries
+    .filter(([key]) => key !== titleKey)
     .map(([key, value]) => (value === true ? key : ((text) => (text === null ? null : `${key}: ${text}`))(fieldText(value, timeZone))))
     .filter(Boolean)
     .join('; ');
+  if (!titleKey) return details;
+  const title = String((item as Record<string, unknown>)[titleKey]).trim();
+  return details ? `${title} (${details})` : title;
 }
 
 /** Each tool by name, with its items one per line. */
@@ -299,7 +311,8 @@ export function extractSourceSummaries(markdown: string): { body: string; summar
 }
 
 /** The model's text, without anything it wrote inside thinking tags. */
-const clean = (text: string) => text.replace(/<think>[\s\S]*?<\/think>/g, '').replace(new RegExp(`${GEMMA_STOP}[\\s\\S]*$`), '').trim();
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const clean = (text: string) => text.replace(/<think>[\s\S]*?<\/think>/g, '').replace(new RegExp(`${escapeRegExp(CHAT_STOP)}[\\s\\S]*$`), '').trim();
 
 /** How often the progress view is shown the brief so far, so streaming doesn't flood the screen. */
 const PREVIEW_EVERY_MS = 250;
@@ -323,10 +336,10 @@ export const createComposer = (config: AiConfig): Composer => async (input, prog
   };
   try {
     const { text, finish } = await config.model.complete({
-      prompt: gemmaPrompt(`${SHARED_RULES}\n\n${STRUCTURE[input.kind]}`, renderUserPrompt(input)),
+      prompt: chatPrompt(`${SHARED_RULES}\n\n${STRUCTURE[input.kind]}`, renderUserPrompt(input)),
       maxTokens: MAX_OUTPUT_TOKENS,
-      stop: [GEMMA_STOP],
-      temperature: 0.3,
+      stop: [CHAT_STOP],
+      temperature: LOCAL_MODEL.sampling.temperature,
       onText,
     });
     const brief = clean(text);
