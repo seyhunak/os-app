@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it, mock } from 'node:test';
-import { composioToolkit, endOfWeek, toolkitBySlug } from '../src/core/collectors';
+import { composioToolkit, dayWindow, endOfWeek, toolkitBySlug } from '../src/core/collectors';
 import { RateLimitError, type ComposioGateway, type ProxyRequest } from '../src/core/composio';
 import {
   briefPrompt, createComposer, describeComposeError, extractNote, extractSourceSummaries, PROMPT_CHARS,
@@ -28,7 +28,7 @@ function fakeGateway(overrides: Partial<ComposioGateway> = {}) {
     messages: [{
       sender: 'pat@example.com',
       subject: 'Contract due Friday',
-      messageTimestamp: '2026-11-05',
+      messageTimestamp: '2026-11-05T22:00:00Z',
       labelIds: ['UNREAD'],
       preview: { body: 'Join https://meet.google.com/abc-defg-hij passcode: 123456' },
     }],
@@ -147,6 +147,37 @@ describe('the model on this phone', () => {
     assert.match(model.prompts[0]!, /^<start_of_turn>user\nYou write a personal operating brief[\s\S]*<source_data>[\s\S]*<end_of_turn>\n<start_of_turn>model\n$/);
     assert.deepEqual(steps.map((s) => `${s.state}: ${s.text}`), ['running: Gemma 3 4B is weighing everything against your goals, on this phone', 'done: Gemma 3 4B ranked your day and wrote the brief']);
     assert.equal(gemmaPrompt(' sys ', ' hi '), '<start_of_turn>user\nsys\n\nhi<end_of_turn>\n<start_of_turn>model\n');
+  });
+
+  it('shows the brief as it is written, without the sources marker', async () => {
+    const model: LocalModel = {
+      complete: async ({ onText }) => {
+        onText?.('# Good morning\n### Sources\n{{SOURCES}}\n### No');
+        return { text: '# Good morning\n### Sources\n{{SOURCES}}\n### Note', finish: 'stop' };
+      },
+    };
+    const steps: ProgressStep[] = [];
+    await createComposer({ model })(input, (s) => steps.push(s));
+    const writing = steps.find((s) => s.preview);
+    assert.deepEqual(writing, { key: 'model:brief', text: 'Gemma 3 4B is writing your brief', state: 'running', preview: '# Good morning\n### Sources\n### No' });
+    // The finished step drops the preview, since the brief itself opens next.
+    assert.equal(steps.at(-1)!.preview, undefined);
+  });
+
+  it('loads the model while the tools are read, before it writes', async () => {
+    const order: string[] = [];
+    const model: LocalModel = {
+      warm: async () => { order.push('warm'); },
+      complete: async () => { order.push('complete'); return { text: `# Good morning\n${SOURCES_MARKER}`, finish: 'stop' }; },
+    };
+    const store = newStore();
+    const os = createOs({ store, createGateway: () => fakeGateway().gateway, now: () => NOW, localModel: () => model });
+    const steps: ProgressStep[] = [];
+    await os.generateBrief('morning', false, (s) => steps.push(s));
+    assert.deepEqual(order, ['warm', 'complete']);
+    const load = steps.filter((s) => s.key === 'model:load').map((s) => s.state);
+    assert.deepEqual(load, ['running', 'done']);
+    assert.ok(steps.findIndex((s) => s.key === 'model:load') < steps.findIndex((s) => s.key === 'goals'));
   });
 
   it('refuses a cut-off or empty answer, and says why', async () => {
@@ -700,9 +731,10 @@ describe('note for next brief', () => {
 describe('source limits and summaries', () => {
   const email = (n: number) => ({ sender: `Person ${n} <p${n}@example.com>`, subject: `Subject ${n}`, messageTimestamp: `2026-11-0${n}T09:00:00Z`, labelIds: n === 6 ? ['UNREAD'] : [] });
 
-  it('keeps only the last 5 emails, newest first, even from a pull saved earlier', async () => {
+  it('keeps only the last 5 emails from the last 24 hours, newest first, even from a pull saved earlier', async () => {
     const { store, os } = await connected();
-    store.savePull('2026-11-06', 'gmail', { status: 'ok', items: [1, 2, 3, 4, 5, 6, 7].map((n) => ({ from: `P${n}`, subject: `S${n}`, date: `2026-11-0${n}T09:00:00Z`, unread: false })) }, NOW);
+    const old = { from: 'Old', subject: 'Old', date: '2026-11-04T09:00:00Z', unread: false };
+    store.savePull('2026-11-06', 'gmail', { status: 'ok', items: [old, ...[1, 2, 3, 4, 5, 6, 7].map((n) => ({ from: `P${n}`, subject: `S${n}`, date: `2026-11-05T1${n}:00:00Z`, unread: false }))] }, NOW);
     const brief = await os.generateBrief('morning');
     assert.equal(brief.sources[0]!.items, 5);
     assert.match(brief.sources[0]!.summary!, /Last 5 emails/);
@@ -726,24 +758,34 @@ describe('source limits and summaries', () => {
     assert.equal(endOfWeek(new Date('2026-11-08T12:00:00Z'), 'UTC').toISOString(), '2026-11-09T00:00:00.000Z');
   });
 
-  it('reads this week from the calendar, with attendee names and not rooms or you', async () => {
+  it("reads today and tomorrow from the calendar, with attendee names and not rooms or you", async () => {
     const proxy = fn<ComposioGateway['proxy']>(async () => ({
       items: [{ summary: 'Customer call', start: { dateTime: '2026-11-06T14:00:00Z' }, end: { dateTime: '2026-11-06T15:00:00Z' }, attendees: [{ displayName: 'Sam Rivera', email: 'sam@example.com' }, { email: 'pat@example.com' }, { email: 'me@example.com', self: true }, { displayName: 'Room 4', resource: true }] }],
     }));
     const { gateway } = fakeGateway({ proxy });
     const calendar = composioToolkit('googlecalendar')!;
     const items = await calendar.collect(gateway, { id: 'ca_1', toolkit: 'googlecalendar', label: 'x' }, NOW, 'UTC');
-    like(proxy.mock.calls[0]!.arguments[0].query, { timeMax: '2026-11-09T00:00:00.000Z' });
+    like(proxy.mock.calls[0]!.arguments[0].query, { timeMin: '2026-11-06T00:00:00.000Z', timeMax: '2026-11-08T00:00:00.000Z' });
     like(items[0], { title: 'Customer call', attendees: ['Sam Rivera', 'pat'] });
-    assert.equal(calendar.summarize(items as Array<Record<string, unknown>>, 'UTC'), '1 meeting this week: Customer call (Fri) with Sam Rivera and pat.');
+    assert.equal(calendar.summarize(items as Array<Record<string, unknown>>, 'UTC'), '1 meeting: Customer call (Fri) with Sam Rivera and pat.');
   });
 
-  it("drops next week's meetings from a pull saved earlier, and copes with its attendee counts", () => {
+  it("keeps only the brief's day from a pull saved earlier, and copes with its attendee counts", () => {
     const calendar = composioToolkit('googlecalendar')!;
-    const saved = [{ title: 'Soon', start: '2026-11-07T10:00:00Z', attendees: 2 }, { title: 'Later', start: '2026-11-10T10:00:00Z', attendees: 2 }, { title: 'All day', start: '2026-11-08' }];
+    const saved = [
+      { title: 'Soon', start: '2026-11-06T10:00:00Z', attendees: 2 },
+      { title: 'Tomorrow', start: '2026-11-07T10:00:00Z', end: '2026-11-07T11:00:00Z' },
+      { title: 'Later', start: '2026-11-10T10:00:00Z', attendees: 2 },
+      { title: 'All day', start: '2026-11-06', end: '2026-11-07' },
+      // Already over, but still part of today's plan.
+      { title: 'Early', start: '2026-11-06T01:00:00Z', end: '2026-11-06T02:00:00Z' },
+      { title: 'Yesterday', start: '2026-11-05T10:00:00Z', end: '2026-11-05T11:00:00Z' },
+    ];
     const kept = calendar.keep!(saved, NOW, 'UTC') as Array<Record<string, unknown>>;
-    assert.deepEqual(kept.map((e) => e.title), ['Soon', 'All day']);
-    assert.equal(calendar.summarize(kept, 'UTC'), '2 meetings this week: Soon (Sat); All day (Sun).');
+    assert.deepEqual(kept.map((e) => e.title), ['Soon', 'All day', 'Early']);
+    assert.equal(calendar.summarize(kept, 'UTC'), '3 meetings: Soon (Fri); All day (Fri); Early (Fri).');
+    // A night brief plans tomorrow.
+    assert.deepEqual((calendar.keep!(saved, NOW, 'UTC', dayWindow(NOW, 'UTC', 1)) as Array<Record<string, unknown>>).map((e) => e.title), ['Tomorrow']);
   });
 
   it('sums up every tool in a sentence, not a list', () => {
@@ -812,31 +854,32 @@ describe('more tools', () => {
     like(seen[0]!.query, { $top: 5 });
     like(items[0], { from: 'Pat', subject: 'Invoice', unread: true });
     assert.equal(summary, 'Last email, 1 unread. Latest: Invoice from Pat.');
-    assert.equal(toolkit.keep!([1, 2, 3, 4, 5, 6, 7].map((n) => ({ date: `2026-11-0${n}` })), NOW, 'UTC').length, 5);
+    assert.equal(toolkit.keep!([1, 2, 3, 4, 5, 6, 7].map((n) => ({ date: `2026-11-05T1${n}:00:00Z` })), NOW, 'UTC').length, 5);
+    assert.equal(toolkit.keep!([{ date: '2026-11-04T09:00:00Z' }], NOW, 'UTC').length, 0);
   });
 
-  it('reads Calendly bookings this week, with who booked', async () => {
+  it('reads Calendly bookings for today and tomorrow, with who booked', async () => {
     const { items, seen, summary } = await collect('calendly', (r) => {
       if (r.endpoint.endsWith('/users/me')) return { resource: { uri: 'https://api.calendly.com/users/me1' } };
       if (r.endpoint.endsWith('/scheduled_events')) return { collection: [{ uri: 'https://api.calendly.com/scheduled_events/ev1', name: 'Intro call', start_time: '2026-11-06T14:00:00Z', end_time: '2026-11-06T14:30:00Z' }] };
       return { collection: [{ name: 'Sam Rivera', email: 'sam@example.com' }] };
     });
-    like(seen[1]!.query, { user: 'https://api.calendly.com/users/me1', max_start_time: '2026-11-09T00:00:00.000Z' });
+    like(seen[1]!.query, { user: 'https://api.calendly.com/users/me1', min_start_time: '2026-11-06T00:00:00.000Z', max_start_time: '2026-11-08T00:00:00.000Z' });
     assert.ok(!JSON.stringify(items).includes('sam@example.com'));
-    assert.equal(summary, '1 meeting this week: Intro call (Fri) with Sam Rivera.');
+    assert.equal(summary, '1 meeting: Intro call (Fri) with Sam Rivera.');
   });
 
-  it('keeps Notion pages changed in the last 7 days', async () => {
+  it('keeps Notion pages changed in the last 24 hours', async () => {
     const page = (title: string, edited: string) => ({ last_edited_time: edited, properties: { Status: { type: 'select' }, Name: { type: 'title', title: [{ plain_text: title }] } } });
     const { items, summary } = await collect('notion', () => ({ results: [page('Roadmap', '2026-11-05T09:00:00Z'), page('Old', '2026-10-01T09:00:00Z')] }));
     assert.deepEqual(items, [{ title: 'Roadmap', edited: '2026-11-05T09:00:00Z' }]);
-    assert.equal(summary, '1 page changed in the last 7 days. Latest: Roadmap.');
+    assert.equal(summary, '1 page changed in the last day. Latest: Roadmap.');
   });
 
-  it('reads Google Drive files changed in the last 7 days', async () => {
+  it('reads Google Drive files changed in the last 24 hours', async () => {
     const { seen, summary } = await collect('googledrive', () => ({ files: [{ name: 'Plan', modifiedTime: '2026-11-05T09:00:00Z', owners: [{ displayName: 'Pat' }] }] }));
-    assert.ok(String(seen[0]!.query!.q).includes("modifiedTime > '2026-10-30T06:00:00.000Z'"));
-    assert.equal(summary, '1 file changed in the last 7 days. Latest: Plan.');
+    assert.ok(String(seen[0]!.query!.q).includes("modifiedTime > '2026-11-05T06:00:00.000Z'"));
+    assert.equal(summary, '1 file changed in the last day. Latest: Plan.');
   });
 
   it('reads Asana tasks from every workspace', async () => {
@@ -925,16 +968,16 @@ describe('the newer tools', () => {
       { topic: 'Old', chatType: 'group', lastMessagePreview: { createdDateTime: '2026-10-01T09:00:00Z', body: { content: 'stale' } } },
     ] }));
     assert.deepEqual(items, [{ chat: 'Direct message', from: 'Pat', text: 'Can you send the deck ?', ts: '2026-11-05T09:00:00Z' }]);
-    assert.equal(summary, '1 chat active in the last 7 days. Latest: Pat in Direct message.');
+    assert.equal(summary, '1 chat active in the last day. Latest: Pat in Direct message.');
   });
 
-  it('keeps Zoom meetings in this week only', async () => {
+  it('keeps Zoom meetings for today and tomorrow only', async () => {
     const { items, summary } = await collect('zoom', () => ({ meetings: [
       { topic: 'Board prep', start_time: '2026-11-06T15:00:00Z', duration: 45 },
       { topic: 'Next week', start_time: '2026-11-10T15:00:00Z', duration: 30 },
     ] }));
     assert.deepEqual(items, [{ title: 'Board prep', start: '2026-11-06T15:00:00Z', minutes: 45 }]);
-    assert.equal(summary, '1 meeting this week: Board prep (Fri).');
+    assert.equal(summary, '1 meeting: Board prep (Fri).');
   });
 
   it('reads unresolved Sentry issues assigned to you', async () => {
@@ -978,8 +1021,20 @@ describe('steering toward goals', () => {
 describe('prompt', () => {
   it('labels source data with tool names', () => {
     const prompt = renderUserPrompt({ kind: 'morning', date: 'd', timezone: 'UTC', goals: '', previousNote: null, updates: [], sources: [{ toolkit: 'googlecalendar', name: 'Google Calendar', status: 'live', items: 1 }], facts: { googlecalendar: [{ title: 'Call' }] } });
-    assert.ok(prompt.includes('"Google Calendar"'));
+    assert.ok(prompt.includes('Google Calendar (1):\n- title: Call'));
     assert.ok(!prompt.includes('googlecalendar'));
+  });
+
+  it('writes one short line per item, in local time, leaving out empty fields', () => {
+    const prompt = renderUserPrompt({
+      kind: 'morning', date: '2026-11-06', timezone: 'Europe/Berlin', goals: '', previousNote: null, updates: [],
+      sources: [{ toolkit: 'gmail', name: 'Gmail', status: 'live', items: 1 }],
+      facts: { gmail: [{ from: 'Pat', subject: 'Contract', date: '2026-11-06T08:15:00Z', unread: true, snippet: '', account: null, cc: [] }] },
+    });
+    assert.ok(prompt.includes('Gmail (1):\n- from: Pat; subject: Contract; date: Fri 6 Nov 09:15; unread\n'), prompt);
+    assert.ok(!prompt.includes('{'));
+    assert.match(prompt, /Only today's events, tasks due today or overdue, and activity from the last 24 hours\./);
+    assert.match(renderUserPrompt({ kind: 'night', date: 'd', timezone: 'UTC', goals: '', previousNote: null, updates: [], sources: [], facts: {} }), /Only tomorrow's events, tasks due tomorrow or overdue/);
   });
 });
 

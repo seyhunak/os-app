@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { toolkitBySlug, type PhoneToolkit } from '../src/core/collectors';
+import { dayWindow, toolkitBySlug, type PhoneToolkit } from '../src/core/collectors';
 import type { ComposioGateway } from '../src/core/composio';
 import type { BriefInput } from '../src/core/compose';
 import { SOURCES_MARKER } from '../src/core/compose';
@@ -8,7 +8,7 @@ import type { PhoneAccess, PhoneData, PhoneEvent, PhoneReminder, PhoneSource } f
 import { createOs } from '../src/core/os';
 import { memoryStore, stubModel } from './helpers';
 
-// A Friday, so "this week" ends at Monday 00:00 UTC.
+// A Friday morning, 06:00 UTC.
 const NOW = new Date('2026-11-06T06:00:00Z');
 
 function fakePhone(options: { access?: Partial<Record<PhoneSource, PhoneAccess>>; afterAsking?: PhoneAccess; events?: PhoneEvent[]; reminders?: PhoneReminder[]; ios?: boolean } = {}) {
@@ -39,7 +39,7 @@ const calendar = toolkitBySlug('apple_calendar') as PhoneToolkit;
 const reminders = toolkitBySlug('apple_reminders') as PhoneToolkit;
 
 describe('Apple Calendar', () => {
-  it('reads this week in order, with names and no empty fields', async () => {
+  it('reads today and tomorrow in order, with names and no empty fields', async () => {
     const { phone } = fakePhone({
       events: [
         event('Board prep', '2026-11-07T10:00:00.000Z', { attendees: ['Pat', 'Sam'], location: 'Room 4' }),
@@ -53,24 +53,28 @@ describe('Apple Calendar', () => {
       { calendar: 'Work', title: 'Standup', start: '2026-11-06T09:00:00.000Z', end: '2026-11-06T09:00:00.000Z', attendees: [] },
       { calendar: 'Work', title: 'Board prep', start: '2026-11-07T10:00:00.000Z', end: '2026-11-07T10:00:00.000Z', location: 'Room 4', attendees: ['Pat', 'Sam'] },
     ]);
-    assert.match(calendar.summarize(items as Array<Record<string, unknown>>, 'UTC'), /^3 meetings this week: Offsite \(Fri\); Standup \(Fri\); Board prep \(Sat\) with Pat and Sam\.$/);
+    assert.match(calendar.summarize(items as Array<Record<string, unknown>>, 'UTC'), /^3 meetings: Offsite \(Fri\); Standup \(Fri\); Board prep \(Sat\) with Pat and Sam\.$/);
+    // A brief keeps its own day: today, or tomorrow at night.
+    assert.deepEqual((calendar.keep!(items, NOW, 'UTC') as Array<{ title: string }>).map((e) => e.title), ['Offsite', 'Standup']);
+    assert.deepEqual((calendar.keep!(items, NOW, 'UTC', dayWindow(NOW, 'UTC', 1)) as Array<{ title: string }>).map((e) => e.title), ['Board prep']);
   });
 
-  it('asks for the week, from now to Monday', async () => {
+  it('asks for today and tomorrow, from midnight to midnight', async () => {
     let range: [Date, Date] | null = null;
     const { phone } = fakePhone();
     phone.events = async (start, end) => { range = [start, end]; return []; };
     await calendar.collect(phone, NOW, 'UTC');
-    assert.deepEqual(range, [NOW, new Date('2026-11-09T00:00:00Z')]);
+    assert.deepEqual(range, [new Date('2026-11-06T00:00:00Z'), new Date('2026-11-08T00:00:00Z')]);
   });
 });
 
 describe('Apple Reminders', () => {
-  it('lists dated ones first, in local time, and marks what is overdue', async () => {
+  it('keeps only reminders due by tomorrow, in local time, and marks what is overdue', async () => {
     const { phone } = fakePhone({
       reminders: [
         reminder('Someday', null),
-        reminder('Call the bank', '2026-11-08T14:30:00.000Z', { notes: 'Ask about fees', list: 'Errands' }),
+        reminder('Call the bank', '2026-11-07T14:30:00.000Z', { notes: 'Ask about fees', list: 'Errands' }),
+        reminder('Next week', '2026-11-12T14:30:00.000Z'),
         reminder('Renew passport', '2026-11-05T00:00:00.000Z', { allDay: true }),
         reminder('   ', '2026-11-06T00:00:00.000Z'),
       ],
@@ -78,10 +82,12 @@ describe('Apple Reminders', () => {
     const items = await reminders.collect(phone, NOW, 'Europe/Istanbul');
     assert.deepEqual(items, [
       { task: 'Renew passport', due: '2026-11-05', list: 'Inbox', overdue: true },
-      { task: 'Call the bank', due: '2026-11-08 17:30', list: 'Errands', notes: 'Ask about fees' },
-      { task: 'Someday', due: null, list: 'Inbox' },
+      { task: 'Call the bank', due: '2026-11-07 17:30', list: 'Errands', notes: 'Ask about fees' },
     ]);
-    assert.equal(reminders.summarize(items as Array<Record<string, unknown>>, 'UTC'), '3 open tasks, 2 with a due date. Next due: Renew passport on 2026-11-05.');
+    assert.equal(reminders.summarize(items as Array<Record<string, unknown>>, 'UTC'), '2 open tasks, 2 with a due date. Next due: Renew passport on 2026-11-05.');
+    // Today's brief keeps what's due today or overdue; tomorrow's adds what's due tomorrow.
+    assert.deepEqual((reminders.keep!(items, NOW, 'Europe/Istanbul') as Array<{ task: string }>).map((r) => r.task), ['Renew passport']);
+    assert.deepEqual((reminders.keep!(items, NOW, 'Europe/Istanbul', dayWindow(NOW, 'Europe/Istanbul', 1)) as Array<{ task: string }>).map((r) => r.task), ['Renew passport', 'Call the bank']);
   });
 
   it("doesn't call a reminder due today overdue", async () => {
@@ -129,15 +135,17 @@ describe('tools on the phone', () => {
   it('are read fresh for every brief, with no Composio key, even at night', async () => {
     const { phone } = fakePhone({
       access: { calendar: 'granted', reminders: 'granted' },
-      events: [event('Standup', '2026-11-06T09:00:00.000Z')],
-      reminders: [reminder('Send invoice', null)],
+      events: [event('Standup', '2026-11-06T09:00:00.000Z'), event('Board prep', '2026-11-07T09:00:00.000Z')],
+      reminders: [reminder('Send invoice', '2026-11-06T00:00:00.000Z', { allDay: true }), reminder('Someday', null)],
     });
     const { os, input } = setup(phone);
     await os.selectToolkits(['apple_calendar', 'apple_reminders']);
     for (const kind of ['morning', 'night'] as const) {
       const brief = await os.generateBrief(kind);
       assert.deepEqual(brief.sources.map((s) => [s.toolkit, s.status, s.items]), [['apple_calendar', 'live', 1], ['apple_reminders', 'live', 1]]);
-      assert.deepEqual(input().facts.apple_reminders, [{ task: 'Send invoice', due: null, list: 'Inbox' }]);
+      assert.deepEqual(input().facts.apple_reminders, [{ task: 'Send invoice', due: '2026-11-06', list: 'Inbox' }]);
+      // Each brief reads its own day: today's standup in the morning, tomorrow's board prep at night.
+      assert.deepEqual((input().facts.apple_calendar as Array<{ title: string }>).map((e) => e.title), [kind === 'night' ? 'Board prep' : 'Standup']);
     }
   });
 

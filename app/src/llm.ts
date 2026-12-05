@@ -87,12 +87,30 @@ function context(): Promise<LlamaContext> {
 export function localModel(): LocalModel | null {
   if (!hasLocalModel()) return null;
   return {
-    async complete({ prompt, maxTokens, stop, temperature }) {
+    async complete({ prompt, maxTokens, stop, temperature, onText }) {
       if (idleTimer) clearTimeout(idleTimer);
       try {
         const llama = await context();
-        const result = await llama.completion({ prompt, n_predict: maxTokens, stop, temperature, top_k: 64, top_p: 0.95 });
+        let text = '';
+        // Each token as it's written, so the brief shows up while it's being written.
+        const onToken = onText ? ({ token }: { token: string }) => {
+          text += token;
+          try {
+            onText(text);
+          } catch {
+            // The preview is a nicety; it never stops a brief.
+          }
+        } : undefined;
+        const result = await llama.completion({ prompt, n_predict: maxTokens, stop, temperature, top_k: 64, top_p: 0.95 }, onToken);
         return { text: result.text, finish: result.stopped_limit ? 'length' : 'stop' };
+      } finally {
+        idleTimer = setTimeout(() => void release(), IDLE_MS);
+      }
+    },
+    async warm() {
+      if (idleTimer) clearTimeout(idleTimer);
+      try {
+        await context();
       } finally {
         idleTimer = setTimeout(() => void release(), IDLE_MS);
       }

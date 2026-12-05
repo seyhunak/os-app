@@ -1,5 +1,5 @@
 import { LOCAL_MODEL } from './models';
-import { toolkitBySlug } from './collectors';
+import { briefDay, toolkitBySlug } from './collectors';
 import { goalsForBrief, weekStartOf } from './big3';
 import { RateLimitError, type ComposioGateway, type ConnectedAccount } from './composio';
 import type { PhoneData } from './phone';
@@ -17,6 +17,8 @@ export interface BriefDeps {
   composer(): Composer | null;
   /** This phone's calendars and reminders, or nothing where the phone can't give them. */
   phone?: PhoneData;
+  /** Starts loading the model, or returns null when there's none to load. */
+  warm?(): Promise<void> | null;
   now?(): Date;
 }
 
@@ -98,6 +100,22 @@ export class BriefService {
     const zone = timezone ?? store.getSetting('timezone') ?? 'UTC';
     const date = localDate(now, zone);
     store.pruneCache(now);
+
+    // The model takes a while to load, so it loads while the tools are read rather than after.
+    let warming: Promise<void> | null = null;
+    try {
+      warming = this.deps.warm?.() ?? null;
+    } catch {
+      warming = null;
+    }
+    if (warming) {
+      progress({ key: 'model:load', text: `Loading ${LOCAL_MODEL.name} on this phone, while your tools are read`, state: 'running' });
+      warming.then(
+        () => progress({ key: 'model:load', text: `${LOCAL_MODEL.name} is loaded`, state: 'done' }),
+        // Writing the brief loads it again and says why if it still can't.
+        () => progress({ key: 'model:load', text: `${LOCAL_MODEL.name} didn't load yet, trying again when it's needed`, state: 'skip' }),
+      );
+    }
 
     progress({ key: 'goals', text: 'Reading your goals and recent updates', state: 'running' });
     // This week's Big 3 are the goals every brief ranks against.
@@ -191,6 +209,8 @@ export class BriefService {
     const facts: Record<string, unknown[]> = {};
     const sources: SourceReport[] = [];
     const slugs = selectedToolkits(store);
+    // Every brief reads one day: today, or tomorrow for a night brief.
+    const day = briefDay(now, timeZone, kind);
     if (!slugs.length) progress({ key: 'tools', text: 'No tools selected, so there is nothing to scan', state: 'skip' });
 
     // Asked for only when a tool really needs reading, so a fully cached brief makes no Composio calls at all.
@@ -216,7 +236,7 @@ export class BriefService {
         progress({ key, text: step[status][0], state: step[status][1] });
       };
       progress({ key, text: `Scanning ${name}…`, state: 'running' });
-      const kept = (items: unknown[]) => toolkit.keep?.(items, now, timeZone) ?? items;
+      const kept = (items: unknown[]) => toolkit.keep?.(items, now, timeZone, day) ?? items;
 
       // What's on the phone costs nothing to read and changes all day, so every brief reads it fresh.
       if (toolkit.phone) {
