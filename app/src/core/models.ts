@@ -23,8 +23,8 @@ export const OLLAMA_REGISTRY = 'https://registry.ollama.ai/v2/library';
 /** Where the model file is downloaded from. Ollama's registry redirects to its CDN. */
 export const modelUrl = () => `${OLLAMA_REGISTRY}/${LOCAL_MODEL.id.split(':')[0]}/blobs/${LOCAL_MODEL.digest}`;
 
-/** Room for the brief. */
-export const BRIEF_TOKENS = 3_000;
+/** Room for the brief: a full one, with grounding, a 16-block day plan and every item scored, runs past 3,000. */
+export const BRIEF_TOKENS = 4_500;
 
 /** "2499012288" reads as "2.5 GB". */
 export const gigabytes = (bytes: number) => `${(bytes / 1_000_000_000).toFixed(1)} GB`;
