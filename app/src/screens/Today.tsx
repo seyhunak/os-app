@@ -261,6 +261,26 @@ function PriorityRow({ priority, rank, lead, wide }: { priority: Priority; rank:
 
 // ——— Goals ———————————————————————————————————————————————————————————
 
+/** One fact the brief is built on: the tool it came from, what it says, and what it means for a goal. */
+function GroundingRow({ fact, first }: { fact: Priority; first: boolean }) {
+  const c = useColors();
+  return (
+    <Row first={first}>
+      <View style={{ gap: 6 }}>
+        {fact.source ? <View style={{ flexDirection: 'row' }}><Tag label={fact.source} fg={c.ink2} bg="transparent" /></View> : null}
+        <Text style={{ color: c.text, fontFamily: F.text, fontSize: 16, lineHeight: 23 }}>{fact.headline}</Text>
+        {fact.action ? (
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Text style={{ color: c.accent, fontFamily: F.sansBold, fontSize: 15, lineHeight: 22 }}>→</Text>
+            <Text style={{ flex: 1, color: c.ink2, fontFamily: F.text, fontSize: 15, lineHeight: 22 }}>{fact.action}</Text>
+          </View>
+        ) : null}
+        {fact.goal ? <Text style={{ color: c.ink2, fontFamily: F.sans, fontSize: 13, lineHeight: 18 }}>{`touches ${fact.goal}`}</Text> : null}
+      </View>
+    </Row>
+  );
+}
+
 function GoalRow({ goal, first }: { goal: Goal; first: boolean }) {
   const c = useColors();
   const tone = statusTone(goal.status, c);
@@ -395,6 +415,12 @@ function FrontPage({ api, brief, wide, ledger }: { api: Api; brief: Brief; wide:
         <Masthead brief={brief} greeting={greeting} wide={wide} />
         <ListenButton key={brief.id} markdown={brief.markdown} />
         {parsed.notice ? <Text style={{ color: c.muted, fontFamily: F.text, fontSize: 15, lineHeight: 22 }}>{parsed.notice}</Text> : null}
+        {parsed.grounding.length ? (
+          <View style={{ gap: 12 }}>
+            <Head aside="what the evidence says">grounding</Head>
+            <Panel>{parsed.grounding.map((g, i) => <GroundingRow key={i} fact={g} first={i === 0} />)}</Panel>
+          </View>
+        ) : null}
         {parsed.focusItems.length || parsed.focus ? <Focus items={parsed.focusItems} text={parsed.focus} wide={wide} /> : null}
         {parsed.plan.length ? <DayPlan blocks={parsed.plan} createdAt={brief.createdAt} /> : null}
 

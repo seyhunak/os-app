@@ -51,6 +51,8 @@ export interface ParsedBrief {
   notice: string | null;
   /** The brief's own first line, such as "Good morning". */
   greeting: string | null;
+  /** What the evidence says before any advice: one fact per line, with its source and the goal it touches. */
+  grounding: Priority[];
   /** The 3 most important things to do, each with its source and the goal it moves. */
   focusItems: Priority[];
   /** Older briefs wrote focus as a sentence or two instead of a list. */
@@ -232,7 +234,8 @@ export function parseBrief(markdown: string, knownSources: string[] = []): Parse
   const focusItems = bullets(focusRaw).map((line) => parsePriority(line, [...knownSources, 'Goals'])).filter(isRealWork);
   const notice = markdown.split('\n').find((l) => l.trim().startsWith('>'))?.replace(/^\s*>\s*/, '').trim() ?? null;
   const plan = bullets(sections.get('day plan') ?? '').map(parsePlanBlock).filter((b): b is PlanBlock => b !== null && Boolean(b.task));
-  const empty: ParsedBrief = { structured: false, notice, greeting, focusItems: [], focus: null, plan: [], priorities: [], prioritiesText: null, noise: [], goals: [], goalsText: null, sources: null, note: null };
+  const grounding = bullets(sections.get('grounding') ?? '').map((line) => parsePriority(line, [...knownSources, 'Goals'])).filter((g) => g.headline);
+  const empty: ParsedBrief = { structured: false, notice, greeting, grounding: [], focusItems: [], focus: null, plan: [], priorities: [], prioritiesText: null, noise: [], goals: [], goalsText: null, sources: null, note: null };
   if (prioritiesRaw === undefined) return empty;
 
   const noiseAt = prioritiesRaw.search(/^\s*\*{0,2}\s*Noise eliminated/im);
@@ -252,6 +255,7 @@ export function parseBrief(markdown: string, knownSources: string[] = []): Parse
     structured: true,
     notice,
     greeting,
+    grounding,
     focusItems,
     focus: focusItems.length ? null : clean(focusRaw) || null,
     plan,

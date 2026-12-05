@@ -9,7 +9,7 @@ import {
 import type { Kind, Store } from '../src/core/db';
 import { createOs, OsError, type ScheduleInput } from '../src/core/os';
 import { redact } from '../src/core/redact';
-import { gemmaPrompt, LOCAL_MODEL, modelUrl } from '../src/core/models';
+import { BRIEF_TOKENS, gemmaPrompt, LOCAL_MODEL, modelUrl } from '../src/core/models';
 import { memoryStore } from './helpers';
 
 const NOW = new Date('2026-11-06T06:00:00Z');
@@ -509,13 +509,25 @@ describe('brief composition', () => {
     assert.equal(store.latestBrief(), null);
   });
 
-  it('asks for a day plan covering the whole day, 07:00 to 00:00, for every kind of brief', () => {
+  it('asks for a day plan covering the whole day, 07:00 to 23:00, for every kind of brief', () => {
     for (const kind of ['morning', 'afternoon', 'evening', 'night'] as Kind[]) {
       const system = briefPrompt().system[kind];
-      assert.match(system, /the first starting at 07:00 and the last ending at 00:00/);
-      assert.match(system, /07:00 to 00:00/);
+      assert.match(system, /10 to 16 blocks with no gaps, the first starting at 07:00 and the last ending at 23:00/);
+      assert.match(system, /07:00 to 23:00/);
+      assert.doesNotMatch(system, /00:00/);
     }
     assert.doesNotMatch(briefPrompt().system.morning, /Never plan in the past/);
+  });
+
+  it('asks for a full, grounded brief: grounding first, up to 5 signals, every other item as noise', () => {
+    const system = briefPrompt().system.morning;
+    const headings = [...system.matchAll(/^### (.+)$/gm)].map((m) => m[1]);
+    assert.deepEqual(headings, ['Grounding', 'Focus', 'Day Plan', 'Signals', 'Left Out', 'Goal Progress', 'Source Summaries', 'Sources', 'Note for Next Brief']);
+    assert.match(system, /Depth: write a full brief, not a summary\./);
+    assert.match(system, /Signals holds up to 5 items/);
+    assert.match(system, /Every item read from source_data appears once, as a signal or in Left Out/);
+    assert.match(system, /evidence, naming the \[Source\] and what it shows → single next action, and when in the Day Plan/);
+    assert.equal(BRIEF_TOKENS, 4_500);
   });
 
   it('tells the model the local weekday and time, so the day plan starts from now', () => {

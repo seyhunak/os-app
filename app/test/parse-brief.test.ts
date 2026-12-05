@@ -73,6 +73,16 @@ describe('parseGoal', () => {
 });
 
 describe('parseBrief', () => {
+  it('reads the grounding facts, with source, meaning and goal', () => {
+    const md = '# Good morning\n### Grounding\n- [Goals] Two of the Big 3 moved yesterday → the pitch is behind | Goal: Raise a seed round\n- [Gmail] Sam asked for the deck at 09:12 → he needs it before Friday | Goal: Raise a seed round\n### Signals\nNo signals today.\n';
+    const { grounding } = parseBrief(md, ['Gmail']);
+    assert.deepEqual(grounding.map((g) => [g.source, g.headline, g.action, g.goal]), [
+      ['Goals', 'Two of the Big 3 moved yesterday', 'the pitch is behind', 'Raise a seed round'],
+      ['Gmail', 'Sam asked for the deck at 09:12', 'he needs it before Friday', 'Raise a seed round'],
+    ]);
+    assert.deepEqual(parseBrief('# Good morning\n### Signals\nNo signals today.\n').grounding, []);
+  });
+
   const brief = `# Good morning
 ### Today's Priorities
 - 🔥 [Gmail] Contract → Confirm | Score: 85

@@ -91,14 +91,15 @@ describe('note for next brief', () => {
     assert.equal(compactNote('- **Reply** to Sam\n- Carry: beta blockers\n\n1. Drop: offsite'), 'Reply to Sam; Carry: beta blockers; Drop: offsite');
     assert.equal(compactNote('Nothing to carry over.'), null);
     const long = compactNote('word '.repeat(200))!;
-    assert.ok(long.length <= 401 && long.endsWith('…'));
+    assert.ok(long.length <= 601 && long.endsWith('…'));
   });
 
   it('asks for a terse note that carries progress', async () => {
     const model = stubModel();
     await createComposer({ model })({ kind: 'night', date: 'd', timezone: 'UTC', goals: '', previousNote: null, updates: [], sources: [], facts: {} });
     const system = model.prompts[0]!;
-    assert.ok(system.includes('Under 50 words, terse fragments'));
+    assert.ok(system.includes('Under 80 words, terse fragments'));
+    assert.ok(system.includes('the progress made on each goal, and what to check first'));
     assert.ok(system.includes('use its progress as goal evidence'));
   });
 });
