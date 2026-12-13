@@ -663,7 +663,7 @@ describe('ledger', () => {
     });
   }
 
-  it('sends only updates since the last AI brief, at most 10, each cut short', async () => {
+  it('sends only updates since the last AI brief, at most 20, each cut short', async () => {
     let now = NOW;
     let seen: BriefInput | undefined;
     let ai = true;
@@ -680,10 +680,10 @@ describe('ledger', () => {
     await assert.rejects(os.generateBrief('evening'), /down/);
     ai = true;
     now = new Date(NOW.getTime() + 240_000);
-    for (let i = 0; i < 11; i++) await os.addUpdate(i === 10 ? 'x'.repeat(400) : `u${i}`);
+    for (let i = 0; i < 21; i++) await os.addUpdate(i === 20 ? 'x'.repeat(400) : `u${i}`);
     now = new Date(NOW.getTime() + 300_000);
     await os.generateBrief('evening');
-    assert.equal(seen!.updates.length, 10);
+    assert.equal(seen!.updates.length, 20);
     assert.ok(!seen!.updates.some((u) => u.text === 'Before'));
     assert.equal(seen!.updates.at(-1)!.text.length, 281);
   });

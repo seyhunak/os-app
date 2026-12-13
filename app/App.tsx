@@ -151,7 +151,7 @@ function Root() {
         <ScheduledBanner writing={refresh.writingScheduled} />
         <UpdateModal api={api} visible={updating} onClose={() => setUpdating(false)} />
         <View style={{ flex: 1 }}>
-          {tab === 'today' ? <TodayScreen api={api} hasSchedules={status.hasSchedules} onSchedule={() => setTab('schedule')} /> : null}
+          {tab === 'today' ? <TodayScreen api={api} hasSchedules={status.hasSchedules} onSchedule={() => setTab('schedule')} onGoals={() => setTab('goals')} /> : null}
           {tab === 'goals' ? <GoalsScreen api={api} /> : null}
           {tab === 'schedule' ? <SchedulesScreen api={api} onChanged={() => void reload()} /> : null}
           {tab === 'settings' ? <SettingsScreen api={api} status={status} onChanged={() => void reload()} /> : null}
