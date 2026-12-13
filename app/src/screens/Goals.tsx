@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Pressable, Share, Text, TextInput, View } from 'react-native';
 import type { Api } from '../api';
-import { addDays, GOAL_LIMIT, localDay, MAX_GOALS, weekStartOf, type Goal } from '../core/big3';
+import { addDays, GOAL_LIMIT, localDay, MAX_GOALS, type Goal } from '../core/big3';
 import { daysLeft, draftMessage, dueIn, nextFriday, shortDay, WHAT_LIMIT, WHO_LIMIT } from '../core/commit';
 import { RefreshContext } from '../refresh';
 import { Button, Card, Chip, ErrorNote, F, Field, Loading, R, Screen, display, message, useColors } from '../ui';
@@ -253,8 +253,8 @@ function CommitmentEditor({ api, goal, onClose, onChange }: { api: Api; goal: Go
   const now = new Date();
   const today = localDay(now);
   const friday = nextFriday(now);
-  const monday = addDays(weekStartOf(now), 7);
-  const days = [...new Map([[friday, 'Fri'], [monday, 'next Mon'], [addDays(friday, 7), 'next Fri']])];
+  // In date order: this Friday, the Monday after it, and the Friday after that.
+  const days = [friday, addDays(friday, 3), addDays(friday, 7)];
   const changed = !k || k.who !== who.trim() || k.what !== what.trim() || k.by !== by;
   const sent = Boolean(k?.sentAt) && !changed;
 
@@ -300,7 +300,7 @@ function CommitmentEditor({ api, goal, onClose, onChange }: { api: Api; goal: Go
       <View style={{ gap: 6 }}>
         <Text style={{ color: c.muted, fontFamily: F.mono, fontSize: 12 }}>{by ? `by ${shortDay(by)}` : 'by'}</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {days.map(([day, label]) => <Chip key={day} label={`${label} ${shortDay(day).slice(4)}`} selected={by === day} onPress={() => setBy(day)} />)}
+          {days.map((day) => <Chip key={day} label={shortDay(day)} selected={by === day} onPress={() => setBy(day)} />)}
           <Chip label="− day" selected={false} accessibilityLabel="One day earlier" onPress={() => by && addDays(by, -1) >= today && setBy(addDays(by, -1))} />
           <Chip label="+ day" selected={false} accessibilityLabel="One day later" onPress={() => setBy(addDays(by || today, 1))} />
         </View>
