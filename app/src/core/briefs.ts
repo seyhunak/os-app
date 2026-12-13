@@ -119,7 +119,7 @@ export class BriefService {
 
     progress({ key: 'goals', text: 'Reading your goals and recent updates', state: 'running' });
     // This week's Big 3 are the goals every brief ranks against.
-    const goals = goalsForBrief(store.listGoals(weekStartOf(now)));
+    const goals = goalsForBrief(store.listGoals(weekStartOf(now)), now);
     // A digest never read the updates, so the window starts at the last brief an AI wrote.
     const lastRanked = store.listBriefs(30).find((b) => b.generator === 'ai');
     const updates = store.listLedger(UPDATES_SENT, lastRanked?.createdAt ?? new Date(now.getTime() - FIRST_UPDATES_MS).toISOString()).reverse();

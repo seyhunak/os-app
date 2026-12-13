@@ -8,6 +8,7 @@ import type { Brief, Kind, Schedule, Store } from './db';
 import { redact } from './redact';
 import { DEFAULT_PHONON_VOICE, isPhononVoice, type PhononVoice } from './voice';
 import { dueSchedule, nextRun } from './schedule';
+import { suggestCommitment, WHAT_LIMIT, WHO_LIMIT } from './commit';
 import {
   addDays, cleanGoals, GOAL_LIMIT, goalReminders, localDay, MAX_GOALS, MAX_SAVED, savedFromOldGoals, weekStartOf, type Goal, type GoalReminder,
 } from './big3';
@@ -382,10 +383,54 @@ export function createOs(deps: OsDeps) {
     /** Adds last week's unfinished goals to this week, up to three in all. */
     async carryOver() {
       const current = store.listGoals(thisWeek());
-      const texts = [...current.map((g) => g.text), ...carryable(current).map((g) => g.text)].slice(0, MAX_GOALS);
-      const saved = store.setGoals(thisWeek(), texts, now());
+      const moving = carryable(current);
+      const texts = [...current.map((g) => g.text), ...moving.map((g) => g.text)].slice(0, MAX_GOALS);
+      // A commitment still ahead comes along; one whose day has passed stays with last week.
+      const today = localDay(now());
+      const carried = new Map(moving.filter((g) => g.commitment && g.commitment.by >= today).map((g) => [g.text.toLowerCase(), g.commitment!]));
+      const saved = store.setGoals(thisWeek(), texts, now(), carried);
       goalsChanged();
       return { goals: saved };
+    },
+    /** A commitment that would make this goal necessary, and the message to send, before the user names who. */
+    async suggestCommitment(id: number) {
+      const goal = store.getGoal(id);
+      if (!goal) throw new OsError('Goal not found');
+      return suggestCommitment(goal.text, now());
+    },
+    /**
+     * Sets who expects something from a goal, what, and by when. A changed commitment is a new
+     * draft until the user says they sent it; an unchanged one keeps being sent.
+     */
+    async setCommitment(id: number, input: { who: string; what: string; by: string }) {
+      const goal = store.getGoal(id);
+      if (!goal) throw new OsError('Goal not found');
+      const who = input.who.replace(/\s+/g, ' ').trim();
+      const what = input.what.replace(/\s+/g, ' ').trim();
+      if (!who) throw new OsError('Say who is expecting it');
+      if (!what) throw new OsError('Say what they will get');
+      if (who.length > WHO_LIMIT) throw new OsError(`Keep who under ${WHO_LIMIT} characters`);
+      if (what.length > WHAT_LIMIT) throw new OsError(`Keep what under ${WHAT_LIMIT} characters`);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(input.by)) throw new OsError('Pick a day');
+      if (input.by < localDay(now())) throw new OsError('Pick today or a day ahead');
+      const before = goal.commitment;
+      const same = before && before.who === who && before.what === what && before.by === input.by;
+      store.setCommitment(id, { who, what, by: input.by, sentAt: same ? before.sentAt : null });
+      goalsChanged();
+      return store.getGoal(id)!;
+    },
+    /** Marks a goal's commitment sent, the moment it became real, or back to a draft. */
+    async markCommitmentSent(id: number, sent: boolean) {
+      const goal = store.getGoal(id);
+      if (!goal?.commitment) throw new OsError('Commitment not found');
+      store.setCommitment(id, { ...goal.commitment, sentAt: sent ? now().toISOString() : null });
+      goalsChanged();
+      return store.getGoal(id)!;
+    },
+    async clearCommitment(id: number) {
+      if (!store.setCommitment(id, null)) throw new OsError('Goal not found');
+      goalsChanged();
+      return store.getGoal(id)!;
     },
     /** Sets the goal reminders again, such as when the app opens, since they're one-off dates. */
     syncGoalReminders: () => goalsChanged(),

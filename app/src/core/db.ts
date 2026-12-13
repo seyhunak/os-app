@@ -1,4 +1,5 @@
 import type { Goal } from './big3';
+import type { Commitment } from './commit';
 
 export type Kind = 'morning' | 'afternoon' | 'evening' | 'night';
 
@@ -98,6 +99,15 @@ export class Store {
       CREATE INDEX IF NOT EXISTS goals_week ON goals (week_start, position);
     `);
     this.moveWoops();
+    this.addCommitments();
+  }
+
+  /** Goals gained a commitment: who expects it, what, by when, and when it was sent. */
+  private addCommitments(): void {
+    const have = new Set(this.db.all('PRAGMA table_info(goals)').map((c) => String(c.name)));
+    for (const col of ['commit_who', 'commit_what', 'commit_by', 'commit_sent_at']) {
+      if (!have.has(col)) this.db.exec(`ALTER TABLE goals ADD COLUMN ${col} TEXT`);
+    }
   }
 
   /**
@@ -253,17 +263,26 @@ export class Store {
    * Replaces a week's goals with these, in order. A goal written the same way as before keeps
    * whether it's done.
    */
-  setGoals(weekStart: string, texts: string[], now = new Date()): Goal[] {
+  setGoals(weekStart: string, texts: string[], now = new Date(), carried: Map<string, Commitment> = new Map()): Goal[] {
     const before = new Map(this.listGoals(weekStart).map((g) => [g.text.toLowerCase(), g]));
     this.transaction(() => {
       this.db.run('DELETE FROM goals WHERE week_start = ?', weekStart);
       texts.forEach((text, position) => {
         const kept = before.get(text.toLowerCase());
-        this.db.run('INSERT INTO goals (week_start, position, text, done_at, created_at) VALUES (?, ?, ?, ?, ?)',
-          weekStart, position, text, kept?.doneAt ?? null, kept?.createdAt ?? now.toISOString());
+        const c = kept?.commitment ?? carried.get(text.toLowerCase()) ?? null;
+        this.db.run(`INSERT INTO goals (week_start, position, text, done_at, created_at, commit_who, commit_what, commit_by, commit_sent_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          weekStart, position, text, kept?.doneAt ?? null, kept?.createdAt ?? now.toISOString(),
+          c?.who ?? null, c?.what ?? null, c?.by ?? null, c?.sentAt ?? null);
       });
     });
     return this.listGoals(weekStart);
+  }
+
+  /** Sets a goal's commitment, or clears it with null. */
+  setCommitment(id: number, c: Commitment | null): boolean {
+    return this.db.run('UPDATE goals SET commit_who = ?, commit_what = ?, commit_by = ?, commit_sent_at = ? WHERE id = ?',
+      c?.who ?? null, c?.what ?? null, c?.by ?? null, c?.sentAt ?? null, id).changes > 0;
   }
 
   setGoalDone(id: number, done: boolean, now = new Date()): boolean {
@@ -331,5 +350,8 @@ function toGoal(row: Row): Goal {
     text: String(row.text),
     doneAt: (row.done_at as string | null) ?? null,
     createdAt: String(row.created_at),
+    commitment: row.commit_who && row.commit_what && row.commit_by
+      ? { who: String(row.commit_who), what: String(row.commit_what), by: String(row.commit_by), sentAt: (row.commit_sent_at as string | null) ?? null }
+      : null,
   };
 }

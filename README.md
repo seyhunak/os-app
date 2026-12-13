@@ -93,7 +93,19 @@ The Goals tab holds up to three things you want done this week, one line each. T
 - **Tick them off.** Tap a goal to mark it done, tap again to open it.
 - **Carry over.** Goals left open last week are offered at the top of the tab, one tap to bring them into this week, up to three in all.
 - **Past weeks.** Each week is listed with what got done, such as 2/3.
-- **Two reminders, on the phone only.** Friday at 16:00, the goals still open this week. Monday at 09:00, a nudge to set the new week's, once you've set a Big 3 before. Tapping either opens the Goals tab.
+- **Reminders, on the phone only.** Friday at 16:00, the goals still open this week. Monday at 09:00, a nudge to set the new week's, once you've set a Big 3 before. Commitments add two more, below. Tapping any of them opens the Goals tab.
+
+### Commitments: make each goal necessary
+
+You put off cleaning the flat all week, and clean it in an hour once someone says they're coming over. A commitment builds that pressure into a goal: someone outside who expects something from it by a day.
+
+- **No one's expecting this yet.** An open goal with no commitment says so under it. Tap that line to make one.
+- **OS suggests one from the goal's wording.** Learning: teach what you've learned, in a 20-minute session. Writing: show the draft. Building or shipping: show a working demo. Fitness: train together. Meeting people: have someone over for dinner. Anything else: show your progress. The day starts on this Friday. You add who, and can change what and when.
+- **You send it, not OS.** OS drafts the message, such as "Hi Ana — I'd like to show you a working demo on Fri 19 Dec. Does that work for you?", and **share draft** hands it to your own Messages, Mail or WhatsApp. Composio stays read-only, and nothing leaves the phone unless you send it.
+- **I sent it.** Tap it once the message is out. Until then the commitment is a draft. Changing who, what or the day makes it a draft again.
+- **Briefs plan back from the day.** Each goal reaches the brief with its commitment and the days left. The Day Plan gets a block to prepare it. With 2 days or fewer to go, its next step comes first in Focus. A draft you haven't sent becomes "Send it:" in Goal Progress. A goal with no commitment gets "Make it necessary:" there, naming someone from your tools when it can, and "someone" when it can't.
+- **Two reminders.** At 18:00 the evening before a commitment is due, and at 09:00 each morning while one is drafted but not sent.
+- **Carry over.** A goal you carry into the new week keeps its commitment if the day is still ahead.
 
 **The Goals tab is the only place for goals.** Every brief ranks your day against this week's open goals and names each by its wording; goals you've ticked off are marked done, so briefs stop planning work for them. With no goals this week, briefs say so and can't rank anything.
 
