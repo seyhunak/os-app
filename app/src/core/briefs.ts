@@ -6,6 +6,7 @@ import type { PhoneData } from './phone';
 import { compactNote, DEFAULT_ENERGY_PEAK, isEnergyPeak, describeComposeError, extractNote, extractSourceSummaries, renderSources, SOURCES_MARKER, STATUS_LABEL, type Composer, type OnProgress } from './compose';
 import { neverPulls, type Brief, type Kind, type SourceReport, type Store } from './db';
 import { redact, redactDeep } from './redact';
+import { UPDATE_CHARS, UPDATES_SENT } from './ledger';
 
 /** Why no brief can be written yet. Every brief is ranked by the model on this phone. */
 export const NO_MODEL_MESSAGE = `Download ${LOCAL_MODEL.name} in Settings, under Model, to write a brief. Every brief is ranked by it, on this phone.`;
@@ -38,12 +39,6 @@ export function localDate(date: Date, timeZone: string): string {
 }
 
 /** How far back and how many of the user's updates each brief reads. */
-/**
- * Updates the last AI brief already read are carried by its note, so only newer ones are sent.
- * With no AI brief yet, the last day's. At most this many, each cut to this length, to keep the prompt small.
- */
-const UPDATES_SENT = 10;
-const UPDATE_CHARS = 280;
 const FIRST_UPDATES_MS = 86_400_000;
 /** How long to wait before calling a failing tool again. Refetch skips the wait. */
 const FAILURE_RETRY_MS = 3_600_000;

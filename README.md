@@ -60,7 +60,18 @@ There are four kinds of brief: morning, afternoon, evening and night. Every brie
 A second section carries over to the next brief:
 
 - **Note for next brief:** what the next brief should pick up first. It's passed on automatically.
-- **Latest updates:** the 3 newest updates in your ledger, and how many you've logged since this brief was written.
+- **Latest updates:** the 3 newest updates in your ledger, and how many you've logged since this brief was written. The next brief reads every update logged since the last one, up to the newest 20.
+
+**On the Today tab**, a brief reads top to bottom in this order:
+
+1. **Expecting you:** who is waiting on which goal, and by when, taken from the Goals tab rather than the model. Drafts not sent yet are marked, and goals no one is expecting link to the Goals tab.
+2. **This week's Big 3:** how many are done, such as 1/3, with a bar. Next to each goal is the brief's read on it: its health, the evidence and the next step.
+3. **Focus:** the 3 things to do first.
+4. **Signal vs noise:** for each tool read, how many items were signals and how many were noise, as a bar. Then the signals, with the noise and the sources collapsed.
+5. **Day plan:** 07:00 to 23:00.
+6. **Note for next brief**, with the latest updates.
+
+The model still writes a grounding section to reason from, but Today doesn't show it.
 
 What each kind is for:
 

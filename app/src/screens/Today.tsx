@@ -8,7 +8,11 @@ import { SwipeRow } from '../SwipeRow';
 import type { Api } from '../api';
 import { useRefresh } from '../refresh';
 import { autoBriefFor, freshness } from '../staleBrief';
-import { currentBlock, parseBrief, type Energy, type Goal, type GoalStatus, type NoiseItem, type ParsedBrief, type PlanBlock, type Priority } from '../parseBrief';
+import { currentBlock, parseBrief, type Energy, type GoalStatus, type NoiseItem, type ParsedBrief, type PlanBlock, type Priority } from '../parseBrief';
+import type { Goal as WeekGoal } from '../core/big3';
+import { dueIn, shortDay } from '../core/commit';
+import { UPDATES_SENT } from '../core/ledger';
+import { bigThree, commitmentStrip, DAY_END, DAY_START, dayWindow, signalNoiseBySource, type BigThreeRow, type CommitmentStrip, type SourceSplit } from '../todayLayout';
 import { Button, display, ErrorNote, F, Loading, message, R, Screen, useColors, type Colors } from '../ui';
 
 const WIDE_AT = 860;
@@ -191,11 +195,9 @@ function DayPlan({ blocks, createdAt }: { blocks: PlanBlock[]; createdAt: string
   // Blocks already over are dimmed, so the one happening now stands out. After the last block, all are.
   const over = (i: number) => today && (current === -1 ? at >= minutes(blocks[0]!.start) : i < current);
   const clock = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-  const first = blocks[0]!.start;
-  const last = blocks.at(-1)!.end ?? blocks.at(-1)!.start;
   return (
     <View style={{ gap: 12 }}>
-      <Head aside={`${first}–${last}, by energy`}>day plan</Head>
+      <Head aside={`${DAY_START}–${DAY_END}, by energy`}>day plan</Head>
       <Panel>
         {blocks.map((block, i) => {
           const tone = energyTone(block.energy, c);
@@ -261,45 +263,78 @@ function PriorityRow({ priority, rank, lead, wide }: { priority: Priority; rank:
 
 // ——— Goals ———————————————————————————————————————————————————————————
 
-/**
- * One fact the brief is built on: where it came from, what it says, and what it means. The Big 3
- * come first, marked in brass, since everything below is read against them.
- */
-function GroundingRow({ fact, first }: { fact: Priority; first: boolean }) {
+/** One of this week's goals: ticked or not, how the brief reads it, and its next step. */
+function BigThreeItem({ row, first }: { row: BigThreeRow; first: boolean }) {
   const c = useColors();
-  const goals = fact.source?.toLowerCase() === 'goals';
+  const tone = statusTone(row.status, c);
   return (
-    <Row first={first} selected={goals}>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-        {goals ? <Tag label="your big 3" fg={c.accent} bg="transparent" /> : fact.source ? <Tag label={fact.source} fg={c.ink2} bg="transparent" /> : null}
-        {fact.goal ? <Text style={{ flexShrink: 1, color: c.muted, fontFamily: F.sans, fontSize: 13, lineHeight: 18 }}>{`touches ${fact.goal}`}</Text> : null}
-      </View>
-      <Text style={{ color: c.text, fontFamily: F.sansMedium, fontSize: 16, lineHeight: 23 }}>{fact.headline}</Text>
-      {fact.action ? (
-        <View style={{ flexDirection: 'row', gap: 8 }}>
-          <Text style={{ color: c.accent, fontFamily: F.sansBold, fontSize: 15, lineHeight: 22 }}>→</Text>
-          <Text style={{ flex: 1, color: c.ink2, fontFamily: F.text, fontSize: 15, lineHeight: 22 }}>{fact.action}</Text>
+    <Row first={first}>
+      <View style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start' }}>
+        <Text style={{ color: row.done ? c.accent : c.muted, fontFamily: F.sansBold, fontSize: 16, lineHeight: 23, width: 16 }}>{row.done ? '✓' : '○'}</Text>
+        <View style={{ flex: 1, gap: 6 }}>
+          <Text style={{ color: row.done ? c.muted : c.text, fontFamily: F.sansMedium, fontSize: 17, lineHeight: 23, textDecorationLine: row.done ? 'line-through' : 'none' }}>{row.text}</Text>
+          {!row.done && row.status ? <View style={{ flexDirection: 'row' }}><Tag label={STATUS_LABEL[row.status]} fg={tone.fg} bg={tone.bg} /></View> : null}
+          {!row.done && row.evidence && !/^insufficient evidence\.?$/i.test(row.evidence) ? <Text style={{ color: c.muted, fontFamily: F.text, fontSize: 15, lineHeight: 22 }}>{row.evidence}</Text> : null}
+          {!row.done && row.action ? (
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Text style={{ color: c.accent, fontFamily: F.sansBold, fontSize: 15, lineHeight: 22 }}>→</Text>
+              <Text style={{ flex: 1, color: c.ink2, fontFamily: F.text, fontSize: 15, lineHeight: 22 }}>{row.action}</Text>
+            </View>
+          ) : null}
         </View>
-      ) : null}
+      </View>
     </Row>
   );
 }
 
-function GoalRow({ goal, first }: { goal: Goal; first: boolean }) {
+/** This week's Big 3, with how many are done and a bar for it. */
+function BigThree({ rows }: { rows: BigThreeRow[] }) {
   const c = useColors();
-  const tone = statusTone(goal.status, c);
+  const done = rows.filter((r) => r.done).length;
   return (
-    <Row first={first}>
-      {goal.status ? <View style={{ flexDirection: 'row' }}><Tag label={STATUS_LABEL[goal.status]} fg={tone.fg} bg={tone.bg} /></View> : null}
-      <Text style={{ color: c.text, fontFamily: F.sansMedium, fontSize: 17, lineHeight: 23 }}>{goal.goal}</Text>
-      {goal.evidence && !/^insufficient evidence\.?$/i.test(goal.evidence) ? <Text style={{ color: c.muted, fontFamily: F.text, fontSize: 15, lineHeight: 22 }}>{goal.evidence}</Text> : null}
-      {goal.action ? (
-        <View style={{ flexDirection: 'row', gap: 8 }}>
-          <Text style={{ color: c.accent, fontFamily: F.sansBold, fontSize: 15, lineHeight: 22 }}>→</Text>
-          <Text style={{ flex: 1, color: c.ink2, fontFamily: F.text, fontSize: 15, lineHeight: 22 }}>{goal.action}</Text>
+    <View style={{ gap: 12 }}>
+      <Head aside={`${done}/${rows.length} done`}>this week's big 3</Head>
+      <View accessibilityLabel={`${done} of ${rows.length} done`} style={{ flexDirection: 'row', gap: 4 }}>
+        {rows.map((r, i) => <View key={i} style={{ flex: 1, height: 6, borderRadius: 3, backgroundColor: r.done ? c.accent : c.deep }} />)}
+      </View>
+      <Panel>{rows.map((r, i) => <BigThreeItem key={i} row={r} first={i === 0} />)}</Panel>
+    </View>
+  );
+}
+
+// ——— Commitments ———————————————————————————————————————————————————
+
+/**
+ * Who is waiting on what, from the Goals tab rather than the model, so it's always exact. Set and
+ * changed in the Goals tab.
+ */
+function Commitments({ strip, onGoals }: { strip: CommitmentStrip; onGoals?: () => void }) {
+  const c = useColors();
+  const now = new Date();
+  const waiting = strip.made.length;
+  return (
+    <View style={{ gap: 10, borderWidth: 1, borderColor: c.line, borderLeftWidth: 2, borderLeftColor: c.accent, borderRadius: R.card, backgroundColor: c.card, padding: 14 }}>
+      <Head aside={waiting ? `${count(waiting, 'person', 'people')} waiting` : null}>expecting you</Head>
+      {strip.made.map((e, i) => (
+        <View key={`m${i}`} style={{ gap: 2 }}>
+          <Text style={{ color: e.days <= 2 ? c.danger : c.text, fontFamily: F.monoMedium, fontSize: 14, lineHeight: 20 }}>{`${e.commitment.who} · ${shortDay(e.commitment.by)} · ${dueIn(e.commitment.by, now)}`}</Text>
+          <Text style={{ color: c.ink2, fontFamily: F.text, fontSize: 14, lineHeight: 20 }}>{`${e.commitment.what} — ${e.goal}`}</Text>
         </View>
+      ))}
+      {strip.drafted.map((e, i) => (
+        <View key={`d${i}`} style={{ gap: 2 }}>
+          <Text style={{ color: c.danger, fontFamily: F.mono, fontSize: 14, lineHeight: 20 }}>{`${e.commitment.who} · ${shortDay(e.commitment.by)} · drafted, not sent`}</Text>
+          <Text style={{ color: c.ink2, fontFamily: F.text, fontSize: 14, lineHeight: 20 }}>{`${e.commitment.what} — ${e.goal}`}</Text>
+        </View>
+      ))}
+      {strip.none.length ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Make a goal necessary, in the Goals tab" disabled={!onGoals} onPress={onGoals} style={{ minHeight: 32, justifyContent: 'center' }}>
+          <Text style={{ color: c.accent, fontFamily: F.mono, fontSize: 13, lineHeight: 18 }}>
+            {`${strip.none.length === 1 ? '1 goal' : `${strip.none.length} goals`} no one is expecting yet · make it necessary`}
+          </Text>
+        </Pressable>
       ) : null}
-    </Row>
+    </View>
   );
 }
 
@@ -318,6 +353,28 @@ function LeftOut({ items }: { items: NoiseItem[] }) {
             {n.score !== null ? <Text style={{ color: c.muted, fontFamily: F.mono, fontSize: 13 }}>{n.score}</Text> : null}
           </View>
           {n.reason ? <Text style={{ color: c.muted, fontFamily: F.sans, fontSize: 13, lineHeight: 18 }}>{n.reason}</Text> : null}
+        </Row>
+      ))}
+    </Panel>
+  );
+}
+
+/** Signal against noise for each tool read, as two counts and a bar. */
+function SourceBars({ split }: { split: SourceSplit[] }) {
+  const c = useColors();
+  const most = Math.max(1, ...split.map((s) => s.signals + s.noise));
+  return (
+    <Panel>
+      {split.map((s, i) => (
+        <Row key={s.source} first={i === 0}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            <Text numberOfLines={1} style={{ width: 120, color: c.text, fontFamily: F.sans, fontSize: 14 }}>{s.source}</Text>
+            <View style={{ flex: 1, flexDirection: 'row', height: 8, borderRadius: 4, overflow: 'hidden', backgroundColor: c.bg }}>
+              <View style={{ width: `${(s.signals / most) * 100}%`, backgroundColor: c.accent }} />
+              <View style={{ width: `${(s.noise / most) * 100}%`, backgroundColor: c.line2 }} />
+            </View>
+            <Text style={{ width: 52, textAlign: 'right', color: c.muted, fontFamily: F.mono, fontSize: 13 }}>{`${s.signals} / ${s.noise}`}</Text>
+          </View>
         </Row>
       ))}
     </Panel>
@@ -360,7 +417,7 @@ function Updates({ entries, since }: { entries: LedgerEntry[]; since: number }) 
       <Head aside={entries.length ? `last ${shown.length} of ${entries.length}` : null}>latest updates</Head>
       {since ? (
         <Text style={{ color: c.ink2, fontFamily: F.sans, fontSize: 13, lineHeight: 18 }}>
-          {count(since, 'update')} logged since this brief. The next brief will read {since === 1 ? 'it' : 'them'}.
+          {count(since, 'update')} logged since this brief. {since > UPDATES_SENT ? `The next brief reads the newest ${UPDATES_SENT}.` : `The next brief will read ${since === 1 ? 'it' : 'them'}.`}
         </Text>
       ) : null}
       {shown.length ? (
@@ -383,16 +440,7 @@ function Updates({ entries, since }: { entries: LedgerEntry[]; since: number }) 
 
 // ——— The page ——————————————————————————————————————————————————————
 
-const HEALTH_ORDER: Array<Exclude<GoalStatus, null>> = ['on-track', 'attention', 'at-risk', 'unknown'];
-
-/** Goal health in one line, such as "2 on track, 1 at risk". */
-const healthOf = (goals: Goal[]) =>
-  HEALTH_ORDER.map((status) => [status, goals.filter((g) => g.status === status).length] as const)
-    .filter(([, n]) => n)
-    .map(([status, n]) => `${n} ${STATUS_LABEL[status].toLowerCase()}`)
-    .join(', ') || null;
-
-function FrontPage({ api, brief, wide, ledger }: { api: Api; brief: Brief; wide: boolean; ledger: LedgerEntry[] | null }) {
+function FrontPage({ api, brief, wide, ledger, week, onGoals }: { api: Api; brief: Brief; wide: boolean; ledger: LedgerEntry[] | null; week: WeekGoal[] | null; onGoals?: () => void }) {
   const c = useColors();
   const parsed = parseBrief(brief.markdown, brief.sources.map((s) => s.name));
   const greeting = parsed.greeting ?? GREETING[brief.kind] ?? edition(brief.kind);
@@ -411,6 +459,10 @@ function FrontPage({ api, brief, wide, ledger }: { api: Api; brief: Brief; wide:
   const since = newestFirst.filter((e) => Date.parse(e.createdAt) > Date.parse(brief.createdAt)).length;
   const listed = brief.sources.length > 0 && brief.sources.every((s) => s.summary !== undefined || s.contents);
   const scanned = brief.sources.filter((s) => SCANNED.has(s.status)).length;
+  const strip = week ? commitmentStrip(week, new Date()) : null;
+  const rows = bigThree(week ?? [], parsed.goals);
+  const split = signalNoiseBySource(parsed.priorities, parsed.noise, brief.sources.map((s) => s.name));
+  const plan = dayWindow(parsed.plan);
 
   return (
     <View style={{ gap: 32 }}>
@@ -419,47 +471,42 @@ function FrontPage({ api, brief, wide, ledger }: { api: Api; brief: Brief; wide:
         <Masthead brief={brief} greeting={greeting} wide={wide} />
         <ListenButton key={brief.id} markdown={brief.markdown} />
         {parsed.notice ? <Text style={{ color: c.muted, fontFamily: F.text, fontSize: 15, lineHeight: 22 }}>{parsed.notice}</Text> : null}
-        {parsed.grounding.length ? (
+
+        {strip ? <Commitments strip={strip} onGoals={onGoals} /> : null}
+
+        {rows.length ? <BigThree rows={rows} /> : parsed.goalsText ? (
           <View style={{ gap: 12 }}>
-            <Head aside={`${count(parsed.grounding.length, 'fact')} from today's evidence`}>grounding</Head>
-            <Panel>{parsed.grounding.map((g, i) => <GroundingRow key={i} fact={g} first={i === 0} />)}</Panel>
+            <Head>this week's big 3</Head>
+            <Markdown source={parsed.goalsText} />
           </View>
         ) : null}
+
         {parsed.focusItems.length || parsed.focus ? <Focus items={parsed.focusItems} text={parsed.focus} wide={wide} /> : null}
-        {parsed.plan.length ? <DayPlan blocks={parsed.plan} createdAt={brief.createdAt} /> : null}
 
         <View style={{ gap: 12 }}>
-          <Head aside={parsed.priorities.length ? `${count(parsed.priorities.length, 'signal')}, scored against your goals` : null}>signals</Head>
+          <Head aside={`${count(parsed.priorities.length, 'signal')} · ${parsed.noise.length} noise`}>signal vs noise</Head>
+          {split.length ? <SourceBars split={split} /> : null}
           {parsed.priorities.length ? (
             <Panel>{parsed.priorities.map((p, i) => <PriorityRow key={i} priority={p} rank={i + 1} lead={i === 0} wide={wide} />)}</Panel>
           ) : parsed.prioritiesText ? <Markdown source={parsed.prioritiesText} /> : (
             <Text style={{ color: c.muted, fontFamily: F.text, fontSize: 15 }}>No signals today.</Text>
           )}
+          {parsed.noise.length ? (
+            <Collapsible title="noise" aside={`${count(parsed.noise.length, 'item')} left out`} defaultOpen={false}>
+              <LeftOut items={parsed.noise} />
+            </Collapsible>
+          ) : null}
+          {listed || parsed.sources ? (
+            <Collapsible title="sources" aside={listed ? `${scanned} of ${brief.sources.length} read` : null} defaultOpen={false}>
+              {listed ? <Panel>{brief.sources.map((s, i) => <ToolRow key={s.toolkit} source={s} first={i === 0} />)}</Panel> : <Markdown source={parsed.sources ?? ''} />}
+            </Collapsible>
+          ) : null}
         </View>
 
-        {parsed.noise.length ? (
-          <Collapsible title="noise" aside={`${count(parsed.noise.length, 'item')} left out`} defaultOpen={false}>
-            <LeftOut items={parsed.noise} />
-          </Collapsible>
-        ) : null}
-
-        {parsed.goals.length || parsed.goalsText ? (
-          <View style={{ gap: 12 }}>
-            <Head aside={healthOf(parsed.goals)}>goal progress</Head>
-            {parsed.goals.length ? <Panel>{parsed.goals.map((g, i) => <GoalRow key={i} goal={g} first={i === 0} />)}</Panel> : null}
-            {parsed.goalsText ? <Markdown source={parsed.goalsText} /> : null}
-          </View>
-        ) : null}
-
-        {listed || parsed.sources ? (
-          <View style={{ gap: 12 }}>
-            <Head aside={listed ? `${scanned} of ${brief.sources.length} read` : null}>sources</Head>
-            {listed ? <Panel>{brief.sources.map((s, i) => <ToolRow key={s.toolkit} source={s} first={i === 0} />)}</Panel> : <Markdown source={parsed.sources ?? ''} />}
-          </View>
-        ) : null}
+        {plan.length ? <DayPlan blocks={plan} createdAt={brief.createdAt} /> : null}
       </View>
 
-      {/* Section two: what carries over. */}
+      {/* Section two: what carries over to the next brief. */}
       <View style={{ gap: 24, backgroundColor: c.card, borderWidth: 1, borderColor: c.line, borderRadius: R.card, padding: wide ? 24 : 16 }}>
         <View style={{ gap: 12 }}>
           <Head>note for next brief</Head>
@@ -485,7 +532,7 @@ function StaleNote({ brief, generating }: { brief: Brief; generating: boolean })
   );
 }
 
-export function TodayScreen({ api, hasSchedules, onSchedule }: { api: Api; hasSchedules: boolean; onSchedule(): void }) {
+export function TodayScreen({ api, hasSchedules, onSchedule, onGoals }: { api: Api; hasSchedules: boolean; onSchedule(): void; onGoals?(): void }) {
   const c = useColors();
   const { width } = useWindowDimensions();
   const wide = width >= WIDE_AT;
@@ -497,6 +544,7 @@ export function TodayScreen({ api, hasSchedules, onSchedule }: { api: Api; hasSc
   const auto = useMemo(() => autoBriefFor(api), [api]);
   const [generating, setGenerating] = useState(() => auto.pending() !== null);
   const [ledger, setLedger] = useState<LedgerEntry[] | null>(null);
+  const [week, setWeek] = useState<WeekGoal[] | null>(null);
   const progress = useBriefProgress();
   const [watching, setWatching] = useState<{ kind: Kind; error: string | null } | null>(null);
 
@@ -521,6 +569,8 @@ export function TodayScreen({ api, hasSchedules, onSchedule }: { api: Api; hasSc
   // Read again whenever the briefs change, so updates logged since show up beside the brief.
   useEffect(() => {
     api.ledger().then(({ entries }) => setLedger(entries), () => setLedger((l) => l ?? []));
+    // This week's goals, for who is expecting what and the Big 3's progress.
+    api.goals().then(({ goals }) => setWeek(goals), () => setWeek((w) => w ?? []));
   }, [api, briefs, refreshKey]);
 
   // The newest brief is from an earlier day: ask for today's, once. The guard lives outside this
@@ -607,7 +657,7 @@ export function TodayScreen({ api, hasSchedules, onSchedule }: { api: Api; hasSc
         onClose={closeProgress}
       />
       {stale && latest ? <StaleNote brief={latest} generating={generating} /> : null}
-      {current ? <FrontPage api={api} brief={current} wide={wide} ledger={ledger} /> : <Text style={{ color: c.muted, fontFamily: F.text, fontSize: 18 }}>No briefs yet. Write your first one below.</Text>}
+      {current ? <FrontPage api={api} brief={current} wide={wide} ledger={ledger} week={week} onGoals={onGoals} /> : <Text style={{ color: c.muted, fontFamily: F.text, fontSize: 18 }}>No briefs yet. Write your first one below.</Text>}
 
       {!hasSchedules ? (
         <View style={{ gap: 10 }}>
