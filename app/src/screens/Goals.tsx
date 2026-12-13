@@ -1,9 +1,10 @@
 import { useCallback, useContext, useEffect, useRef, useState, type ComponentRef } from 'react';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { Pressable, Share, Text, TextInput, View } from 'react-native';
 import type { Api } from '../api';
-import { GOAL_LIMIT, MAX_GOALS, type Goal } from '../core/big3';
+import { addDays, GOAL_LIMIT, localDay, MAX_GOALS, weekStartOf, type Goal } from '../core/big3';
+import { daysLeft, draftMessage, dueIn, nextFriday, shortDay, WHAT_LIMIT, WHO_LIMIT } from '../core/commit';
 import { RefreshContext } from '../refresh';
-import { Button, Card, ErrorNote, F, Loading, R, Screen, display, message, useColors } from '../ui';
+import { Button, Card, Chip, ErrorNote, F, Field, Loading, R, Screen, display, message, useColors } from '../ui';
 
 type GoalsView = Awaited<ReturnType<Api['goals']>>;
 
@@ -167,9 +168,10 @@ function Check({ done }: { done: boolean }) {
   );
 }
 
-/** Tap to tick it off, tap again to open it. */
+/** Tap to tick it off, tap again to open it. Below it, who outside is expecting it. */
 function GoalRow({ api, goal, first, onChange, onError }: { api: Api; goal: Goal; first: boolean; onChange(): Promise<void>; onError(e: string | null): void }) {
   const c = useColors();
+  const [open, setOpen] = useState(false);
   const done = goal.doneAt !== null;
   const toggle = async () => {
     try {
@@ -181,16 +183,158 @@ function GoalRow({ api, goal, first, onChange, onError }: { api: Api; goal: Goal
     }
   };
   return (
-    <Pressable
-      accessibilityRole="checkbox"
-      accessibilityLabel={goal.text}
-      accessibilityState={{ checked: done }}
-      onPress={() => void toggle()}
-      style={{ minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 10, borderTopWidth: first ? 0 : 1, borderColor: c.line }}
-    >
-      <Check done={done} />
-      <Text style={{ flex: 1, color: done ? c.muted : c.text, fontFamily: F.text, fontSize: 18, lineHeight: 24, textDecorationLine: done ? 'line-through' : 'none' }}>{goal.text}</Text>
+    <View style={{ paddingVertical: 10, borderTopWidth: first ? 0 : 1, borderColor: c.line, gap: 6 }}>
+      <Pressable
+        accessibilityRole="checkbox"
+        accessibilityLabel={goal.text}
+        accessibilityState={{ checked: done }}
+        onPress={() => void toggle()}
+        style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 14 }}
+      >
+        <Check done={done} />
+        <Text style={{ flex: 1, color: done ? c.muted : c.text, fontFamily: F.text, fontSize: 18, lineHeight: 24, textDecorationLine: done ? 'line-through' : 'none' }}>{goal.text}</Text>
+      </Pressable>
+      {done ? (
+        goal.commitment ? <Text style={{ marginLeft: 40, color: c.muted, fontFamily: F.mono, fontSize: 12 }}>{`${goal.commitment.who} · ${shortDay(goal.commitment.by)}`}</Text> : null
+      ) : open ? (
+        <CommitmentEditor
+          api={api}
+          goal={goal}
+          onClose={() => setOpen(false)}
+          onChange={onChange}
+        />
+      ) : (
+        <CommitmentLine goal={goal} onPress={() => setOpen(true)} />
+      )}
+    </View>
+  );
+}
+
+/** What makes the goal necessary: no one yet, a draft not sent, or someone waiting on a day. */
+function CommitmentLine({ goal, onPress }: { goal: Goal; onPress(): void }) {
+  const c = useColors();
+  const k = goal.commitment;
+  const now = new Date();
+  // Two days out or less, the same point at which briefs put it first.
+  const urgent = Boolean(k?.sentAt) && daysLeft(k!.by, now) <= 2;
+  const [text, color] = !k
+    ? ["no one's expecting this yet · make it necessary", c.accent]
+    : !k.sentAt
+      ? [`drafted: ${k.what} — ${k.who}, ${shortDay(k.by)} · not sent`, c.danger]
+      : [`${k.who} · ${shortDay(k.by)} · ${dueIn(k.by, now)}`, urgent ? c.danger : c.ink2];
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={`Commitment for ${goal.text}: ${text}`} onPress={onPress} style={{ marginLeft: 40, minHeight: 32, justifyContent: 'center' }}>
+      <Text style={{ color, fontFamily: F.mono, fontSize: 13, lineHeight: 18 }}>{text}</Text>
     </Pressable>
+  );
+}
+
+/**
+ * Who will see it, what they'll see, and the day. OS drafts the message; the share sheet hands it
+ * to the user's own Messages or Mail, and nothing leaves until they send it.
+ */
+function CommitmentEditor({ api, goal, onClose, onChange }: { api: Api; goal: Goal; onClose(): void; onChange(): Promise<void> }) {
+  const c = useColors();
+  const k = goal.commitment;
+  const [who, setWho] = useState(k?.who ?? '');
+  const [what, setWhat] = useState(k?.what ?? '');
+  const [by, setBy] = useState(k?.by ?? '');
+  const [shared, setShared] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (k) return;
+    api.suggestCommitment(goal.id).then((s) => {
+      setWhat((w) => w || s.what);
+      setBy((b) => b || s.by);
+    }, () => undefined);
+  }, [api, goal.id, k]);
+
+  const now = new Date();
+  const today = localDay(now);
+  const friday = nextFriday(now);
+  const monday = addDays(weekStartOf(now), 7);
+  const days = [...new Map([[friday, 'Fri'], [monday, 'next Mon'], [addDays(friday, 7), 'next Fri']])];
+  const changed = !k || k.who !== who.trim() || k.what !== what.trim() || k.by !== by;
+  const sent = Boolean(k?.sentAt) && !changed;
+
+  const run = async (step: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await step();
+      setError(null);
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const save = async () => {
+    if (changed) await api.setCommitment(goal.id, { who, what, by });
+  };
+  const share = () => run(async () => {
+    await save();
+    const result = await Share.share({ message: draftMessage({ who, what, by }) });
+    if (result.action === Share.sharedAction) setShared(true);
+    await onChange();
+  });
+  const markSent = () => run(async () => {
+    await save();
+    await api.markCommitmentSent(goal.id, true);
+    await onChange();
+    onClose();
+  });
+  const remove = () => run(async () => {
+    await api.clearCommitment(goal.id);
+    await onChange();
+    onClose();
+  });
+
+  return (
+    <View style={{ marginLeft: 40, gap: 10, paddingTop: 4 }}>
+      <Text style={{ color: c.ink2, fontFamily: F.text, fontSize: 15, lineHeight: 21 }}>
+        Who could you promise this to? Once someone is waiting, the question stops being "am I ready?" and becomes "what has to be ready by then?"
+      </Text>
+      <Field label="who" value={who} onChangeText={setWho} maxLength={WHO_LIMIT} placeholder="Ana, my team, the Thursday meetup" autoCapitalize="words" />
+      <Field label="I'd like to…" value={what} onChangeText={setWhat} maxLength={WHAT_LIMIT} placeholder="show you a working demo" />
+      <View style={{ gap: 6 }}>
+        <Text style={{ color: c.muted, fontFamily: F.mono, fontSize: 12 }}>{by ? `by ${shortDay(by)}` : 'by'}</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {days.map(([day, label]) => <Chip key={day} label={`${label} ${shortDay(day).slice(4)}`} selected={by === day} onPress={() => setBy(day)} />)}
+          <Chip label="− day" selected={false} accessibilityLabel="One day earlier" onPress={() => by && addDays(by, -1) >= today && setBy(addDays(by, -1))} />
+          <Chip label="+ day" selected={false} accessibilityLabel="One day later" onPress={() => setBy(addDays(by || today, 1))} />
+        </View>
+      </View>
+      {who.trim() && what.trim() && by ? (
+        <View style={{ backgroundColor: c.card, borderRadius: R.control, padding: 12 }}>
+          <Text style={{ color: c.text, fontFamily: F.text, fontSize: 15, lineHeight: 21 }}>{draftMessage({ who, what, by })}</Text>
+        </View>
+      ) : null}
+      <Text style={{ color: c.muted, fontFamily: F.sans, fontSize: 13, lineHeight: 18 }}>
+        {shared ? 'Sent it? Tap "i sent it" so briefs plan back from the day.' : 'OS only drafts it. You send it from your own Messages or Mail.'}
+      </Text>
+      <ErrorNote message={error} />
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <View style={{ flex: 1 }}>
+          <Button label={sent ? 'share again' : 'share draft'} variant={sent ? 'secondary' : 'primary'} busy={busy} disabled={!who.trim() || !what.trim() || !by} onPress={() => void share()} />
+        </View>
+        {!sent ? (
+          <View style={{ flex: 1 }}>
+            <Button label="i sent it" variant="secondary" disabled={busy || !who.trim() || !what.trim() || !by} onPress={() => void markSent()} />
+          </View>
+        ) : null}
+      </View>
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <View style={{ flex: 1 }}>
+          <Button label={changed && k ? 'cancel changes' : 'close'} variant="secondary" disabled={busy} onPress={onClose} />
+        </View>
+        {k ? (
+          <View style={{ flex: 1 }}>
+            <Button label="remove" variant="danger" disabled={busy} onPress={() => void remove()} />
+          </View>
+        ) : null}
+      </View>
+    </View>
   );
 }
 
