@@ -10,6 +10,8 @@ import { DEFAULT_PHONON_VOICE, isPhononVoice, type PhononVoice } from './voice';
 import { dueSchedule, nextRun } from './schedule';
 import { suggestCommitment, WHAT_LIMIT, WHO_LIMIT } from './commit';
 import { goalReminders, isDay, localDay, MAX_DELIVERABLES, MAX_OPEN, MAX_SAVED, savedFromOldGoals, TEXT_LIMIT, type Goal, type GoalReminder } from './goals';
+import { addedByOs, planMarker } from './phone';
+import { place, planDays, PLANNED, planWindow, type Block, type PlanItem } from './plan';
 import { AppleSync } from './sync';
 
 export interface OsDeps {
@@ -24,7 +26,17 @@ export interface OsDeps {
   onSchedulesChanged?(schedules: Schedule[]): void;
   /** Told whenever the goal reminders change, so the phone can set them again. */
   onGoalsChanged?(reminders: GoalReminder[]): void;
+  /** Told whenever what a widget or Live Activity shows may have changed. */
+  onGlanceChanged?(glance: Glance): void;
   now?(): Date;
+}
+
+/** What the phone shows outside the app: the newest brief, and the open goals, soonest deadline first. */
+export interface Glance {
+  brief: Brief | null;
+  goals: Goal[];
+  /** The goal whose deadline is on the Lock Screen, or null. */
+  live: Goal | null;
 }
 
 /** Who reads a brief aloud. Saved on this phone. */
@@ -42,6 +54,10 @@ export type ScheduleInput = Pick<Schedule, 'kind' | 'time' | 'days' | 'timezone'
 /** A problem to show as is. Everything else is reported with a general message. */
 export class OsError extends Error {}
 
+/** Background reads start at this hour, so the day's one read isn't spent in the middle of the night. */
+const PREFETCH_FROM_HOUR = 5;
+/** The longest update the ledger takes. */
+export const UPDATE_LIMIT = 1000;
 const ACCOUNTS_TTL_MS = 86_400_000;
 const KINDS: Kind[] = ['morning', 'afternoon', 'evening', 'night'];
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -145,7 +161,22 @@ export function createOs(deps: OsDeps) {
     return { phononVoice: isPhononVoice(phonon) ? phonon : DEFAULT_PHONON_VOICE };
   };
 
-  const remindersChanged = () => deps.onGoalsChanged?.(goalReminders(store.openGoals(), now()));
+  /** The goal on the Lock Screen, as long as it's open and someone expects it. */
+  const liveGoal = (): Goal | null => {
+    const id = Number(store.getSetting('live_goal') ?? 0);
+    const goal = id ? store.getGoal(id) : null;
+    return goal && goal.commitment && !goal.deliveredAt && !goal.shelved ? goal : null;
+  };
+  const glanceChanged = () => deps.onGlanceChanged?.({ brief: store.latestBrief(), goals: store.openGoals(), live: liveGoal() });
+  const remindersChanged = () => {
+    deps.onGoalsChanged?.(goalReminders(store.openGoals(), now()));
+    glanceChanged();
+  };
+  /** A brief, once the widgets know about it. */
+  const shown = (brief: Brief): Brief => {
+    glanceChanged();
+    return brief;
+  };
   const apple = new AppleSync({ store, phone: deps.phone, now, onChanged: remindersChanged });
   /** Sets the phone's reminders again, and takes the change to Apple's apps in the background. */
   const goalsChanged = () => {
@@ -208,6 +239,7 @@ export function createOs(deps: OsDeps) {
         selectedToolkits: selectedToolkits(store),
         hasBriefs: store.latestBrief() !== null,
         hasSchedules: store.listSchedules().length > 0,
+        backgroundRefresh: store.getSetting('background_refresh') === 'on',
       };
     },
 
@@ -320,25 +352,40 @@ export function createOs(deps: OsDeps) {
     async ledger() {
       return { entries: store.listLedger() };
     },
-    async addUpdate(text: string) {
+    /** `at` is when it was said, for one that reached OS later, such as through Siri. */
+    async addUpdate(text: string, at?: string) {
       const value = text.trim();
       if (!value) throw new OsError('Write a short update first');
-      if (value.length > 1000) throw new OsError('Keep updates under 1,000 characters');
-      return store.addLedgerEntry(redact(value), now().toISOString());
+      if (value.length > UPDATE_LIMIT) throw new OsError('Keep updates under 1,000 characters');
+      return store.addLedgerEntry(redact(value), at ?? now().toISOString());
     },
 
     async briefs() {
       return { briefs: store.listBriefs() };
     },
     async archiveBriefs(ids: number[]) {
-      return { archived: store.archiveBriefs(ids, now()) };
+      const archived = store.archiveBriefs(ids, now());
+      glanceChanged();
+      return { archived };
     },
     generateBrief(kind: Kind, refresh = false, onProgress?: OnProgress): Promise<Brief> {
-      return briefs.generate({ kind, trigger: 'manual', refresh, ...(onProgress ? { onProgress } : {}) });
+      return briefs.generate({ kind, trigger: 'manual', refresh, ...(onProgress ? { onProgress } : {}) }).then(shown);
     },
     /** Writes today's first brief, unless one from today already exists, in which case that one comes back. */
     async generateTodayBrief(kind: Kind): Promise<Brief> {
-      return (await briefs.generateIfStale({ kind, trigger: 'manual' })).brief;
+      return shown((await briefs.generateIfStale({ kind, trigger: 'manual' })).brief);
+    },
+    async setBackgroundRefresh(on: boolean) {
+      store.setSetting('background_refresh', on ? 'on' : 'off');
+      return { backgroundRefresh: on };
+    },
+    /**
+     * Reads the tools while the app is closed, so the day's first brief has them. Nothing is written.
+     * Returns how many tools are ready, or null when it isn't time, or it's turned off.
+     */
+    async prefetch(): Promise<number | null> {
+      if (store.getSetting('background_refresh') !== 'on' || now().getHours() < PREFETCH_FROM_HOUR) return null;
+      return briefs.prefetch();
     },
 
     async schedules() {
@@ -373,7 +420,7 @@ export function createOs(deps: OsDeps) {
       try {
         const brief = await briefs.generate({ kind: schedule.kind, trigger: 'schedule' });
         store.recordScheduleRun(schedule.id, `ok: brief ${brief.id}`, now());
-        return brief;
+        return shown(brief);
       } catch (error) {
         store.recordScheduleRun(schedule.id, `failed: ${error instanceof Error ? redact(error.message) : 'unknown error'}`, now());
         throw error;
@@ -382,7 +429,7 @@ export function createOs(deps: OsDeps) {
 
     async goals() {
       const open = store.openGoals();
-      return { today: localDay(now()), open, delivered: store.deliveredGoals(), earlier: store.earlierGoals(), canAdd: open.length < MAX_OPEN };
+      return { today: localDay(now()), open, delivered: store.deliveredGoals(), earlier: store.earlierGoals(), canAdd: open.length < MAX_OPEN, live: liveGoal()?.id ?? null };
     },
     /**
      * Saves a goal with the circumstance that makes it necessary. A changed promise is a new draft
@@ -485,6 +532,14 @@ export function createOs(deps: OsDeps) {
       store.updateGoal(id, { ...goal, commitment: { ...goal.commitment, sentAt: sent ? now().toISOString() : null }, movedInCalendar: false });
       return changed(id);
     },
+    /** Remembers which goal's deadline is on the Lock Screen, so a change to it shows there. */
+    async setLiveGoal(id: number | null) {
+      if (id === null) store.deleteSetting('live_goal');
+      else if (!goalOr(id).commitment) throw new OsError('Say who is expecting it first');
+      else store.setSetting('live_goal', String(id));
+      glanceChanged();
+      return { live: liveGoal()?.id ?? null };
+    },
     /** Whether goals are kept in Apple Calendar and Reminders, and what's in the way. */
     appleSync: () => appleState(),
     /**
@@ -507,6 +562,32 @@ export function createOs(deps: OsDeps) {
       apple.turn(false);
       if (remove && !await apple.removeAll()) apple.report(["Couldn't remove everything OS added. Delete the OS calendar and list in Apple's apps."]);
       return appleState();
+    },
+    /** Whether this phone has a calendar OS can put planned time in. */
+    canPlan: Boolean(deps.phone?.sync && deps.phone.supports('calendar')),
+    /**
+     * Puts a brief's first signals in free time in Apple Calendar: today, or tomorrow once today has
+     * no room. Asks the phone for access. Planning a day again replaces what's still ahead in it.
+     */
+    async planDay(kind: Kind, items: PlanItem[]): Promise<{ day: string; blocks: Block[]; left: number }> {
+      const { phone } = deps;
+      if (!phone?.sync || !phone.supports('calendar')) throw new OsError("Apple Calendar isn't available on this phone");
+      const wanted = items.slice(0, PLANNED);
+      if (!wanted.length) throw new OsError('There are no signals to plan');
+      if ((await phone.requestAccess('calendar')) !== 'granted') throw new OsError("OS isn't allowed to use Calendar. Turn it on for OS in the iPhone's Settings.");
+      const at = now();
+      for (const day of planDays(kind, at)) {
+        const window = planWindow(day, at);
+        if (!window) continue;
+        const events = await phone.events(window.from, window.to);
+        // Planned time that hasn't started is about to be replaced. Deadlines last all day, so they don't count either.
+        const busy = events.filter((e) => !e.allDay && !(addedByOs(e) && e.url === planMarker(day) && Date.parse(e.start) >= at.getTime()));
+        const blocks = place(wanted, busy, window.from, window.to);
+        if (!blocks.length) continue;
+        if (!await apple.plan(day, blocks)) throw new OsError('Calendar needs iCloud turned on, or a calendar on this phone, to hold your plan.');
+        return { day, blocks, left: wanted.length - blocks.length };
+      }
+      throw new OsError('There is no free time left to plan');
     },
     /** Brings goals and Apple's apps together now. Never fails; `appleSync` says what went wrong. */
     syncApple: () => apple.run(),

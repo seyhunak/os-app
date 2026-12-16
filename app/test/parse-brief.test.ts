@@ -10,6 +10,10 @@ function project(actual: unknown, expected: unknown): unknown {
 const like = (actual: unknown, expected: Record<string, unknown>) => assert.deepEqual(project(actual, expected), expected);
 
 describe('parsePriority', () => {
+  it("drops the angle brackets a model copied around a tool's name", () => {
+    like(parsePriority('🔥 [<Gmail>] Reply to Ana → demo is Friday | Score: 85', ['Gmail']), { source: 'Gmail', headline: 'Reply to Ana', score: 85 });
+  });
+
   it('reads a full line', () => {
     assert.deepEqual(parsePriority('🔥 [Gmail] Contract redlines → Confirm by Friday | Score: 85'), {
       source: 'Gmail', goal: null, unaligned: false, headline: 'Contract redlines', action: 'Confirm by Friday', score: 85, level: 'critical', when: null,

@@ -15,7 +15,8 @@
       "entitlements": {
         "com.apple.developer.kernel.increased-memory-limit": true,
         "com.apple.developer.kernel.extended-virtual-addressing": true
-      }
+      },
+      "deploymentTarget": "18.0"
     },
     "android": {
       "adaptiveIcon": {
@@ -62,7 +63,44 @@
           "forceCxx20": true,
           "enableOpenCL": false
         }
-      ]
+      ],
+      "expo-background-task",
+      "./plugins/withUniqueFiles",
+      [
+        "expo-widgets",
+        {
+          "groupIdentifier": "group.dev.osapp.os",
+          "bundleIdentifier": "dev.osapp.os.widgets",
+          "widgets": [
+            {
+              "name": "Today",
+              "displayName": "Today",
+              "description": "Your top signal, and the next thing someone expects from you.",
+              "supportedFamilies": [
+                "systemSmall",
+                "systemMedium",
+                "accessoryRectangular",
+                "accessoryInline"
+              ]
+            }
+          ]
+        }
+      ],
+      [
+        "expo-sharing",
+        {
+          "ios": {
+            "enabled": true,
+            "extensionBundleIdentifier": "dev.osapp.os.share",
+            "appGroupId": "group.dev.osapp.os",
+            "activationRule": {
+              "supportsText": true,
+              "supportsWebUrlWithMaxCount": 1
+            }
+          }
+        }
+      ],
+      "./plugins/withIntents"
     ],
     "scheme": "os"
   }

@@ -1,8 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Platform, Pressable, Share, Text, TextInput, View } from 'react-native';
 import type { Api } from '../api';
 import { daysLeft, draftMessage, dueIn, promise, shortDay } from '../core/commit';
 import { dueDay, addDays, localDay, MAX_DELIVERABLES, noteText, TEXT_LIMIT, type Deliverable, type Goal } from '../core/goals';
+import { canGoLive } from '../glance';
+import { canEmail, emailDraft } from '../mail';
+import { deadlineShowing, liveSupported, startDeadline } from '../widgets';
 import { Button, Card, Chip, display, ErrorNote, F, message, R, useColors } from '../ui';
 import { DayPicker, GoalForm } from './GoalForm';
 
@@ -112,26 +115,31 @@ function DeliverableRow({ goal, item, act, api }: { goal: Goal; item: Deliverabl
 
 /**
  * The person hasn't been told, or was told a day that has since moved. OS drafts the message and the
- * share sheet hands it to the user's own apps: nothing leaves until they send it.
+ * share sheet hands it to the user's own apps: nothing leaves until they send it. Mail says when
+ * it was sent, so then it's marked as sent too.
  */
 function Draft({ goal, act, api }: { goal: Goal; act: Act; api: Api }) {
   const c = useColors();
   const k = goal.commitment!;
+  const [email, setEmail] = useState(false);
+  useEffect(() => { void canEmail().then(setEmail); }, []);
   return (
     <View style={{ gap: 10, backgroundColor: c.deep, borderRadius: R.control, padding: 12 }}>
       <Text style={{ color: c.danger, fontFamily: F.sansMedium, fontSize: 14, lineHeight: 20 }}>{goal.movedInCalendar ? `You moved this to ${shortDay(k.by)}. Tell ${k.who}.` : `${k.who} doesn't know yet.`}</Text>
       <Text style={{ color: c.text, fontFamily: F.text, fontSize: 15, lineHeight: 21 }}>{draftMessage(k)}</Text>
       <View style={{ flexDirection: 'row', gap: 8 }}>
-        <View style={{ flex: 1 }}><Button label="share draft" onPress={() => void Share.share({ message: draftMessage(k) }).catch(() => undefined)} /></View>
-        <View style={{ flex: 1 }}><Button label="i sent it" variant="secondary" onPress={() => void act(() => api.markCommitmentSent(goal.id, true))} /></View>
+        {email ? <View style={{ flex: 1 }}><Button label="email it" onPress={() => void act(async () => { if (await emailDraft(k)) await api.markCommitmentSent(goal.id, true); })} /></View> : null}
+        <View style={{ flex: 1 }}><Button label="share draft" variant={email ? 'secondary' : 'primary'} onPress={() => void Share.share({ message: draftMessage(k) }).catch(() => undefined)} /></View>
+        {email ? null : <View style={{ flex: 1 }}><Button label="i sent it" variant="secondary" onPress={() => void act(() => api.markCommitmentSent(goal.id, true))} /></View>}
       </View>
+      {email ? <TextButton label="i sent it another way" onPress={() => void act(() => api.markCommitmentSent(goal.id, true))} /> : null}
       <Text style={{ color: c.muted, fontFamily: F.sans, fontSize: 13, lineHeight: 18 }}>OS only drafts it. You send it from your own Messages or Mail.</Text>
     </View>
   );
 }
 
 /** One open goal: who you become, who is waiting and until when, and what must be delivered by then. */
-export function GoalCard({ api, goal, reload }: { api: Api; goal: Goal; reload(): Promise<void> }) {
+export function GoalCard({ api, goal, live, reload }: { api: Api; goal: Goal; live: boolean; reload(): Promise<void> }) {
   const c = useColors();
   const [mode, setMode] = useState<'view' | 'edit' | 'add' | 'delete'>('view');
   const [error, setError] = useState<string | null>(null);
@@ -151,6 +159,8 @@ export function GoalCard({ api, goal, reload }: { api: Api; goal: Goal; reload()
   const late = k ? daysLeft(k.by, now) < 0 : false;
   const items = goal.deliverables.filter((d) => !d.hidden);
   const hidden = goal.deliverables.filter((d) => d.hidden);
+  // It can also have been swiped away on the Lock Screen, or ended by iOS.
+  const showing = live && deadlineShowing();
   const head = <Text accessibilityRole="header" style={{ color: c.text, ...display, fontSize: 28, lineHeight: 31 }}>{goal.text}</Text>;
 
   if (mode === 'edit') {
@@ -211,6 +221,8 @@ export function GoalCard({ api, goal, reload }: { api: Api; goal: Goal; reload()
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 20 }}>
             {k?.sentAt ? <TextButton label="share" accessibilityLabel={`Share the message to ${k.who} again`} onPress={() => void Share.share({ message: draftMessage(k) }).catch(() => undefined)} /> : null}
             <TextButton label={Platform.OS === 'ios' ? 'share to notes' : 'share as text'} onPress={() => void Share.share({ message: noteText(goal) }).catch(() => undefined)} />
+            {showing ? <TextButton label="take off lock screen" onPress={() => void act(() => api.setLiveGoal(null))} />
+              : liveSupported && canGoLive(goal, now) ? <TextButton label="show on lock screen" onPress={() => void act(async () => { await startDeadline(goal); await api.setLiveGoal(goal.id); })} /> : null}
             <TextButton label="edit" accessibilityLabel={`Edit ${goal.text}`} onPress={() => setMode('edit')} />
             <TextButton label="delete" tone="danger" accessibilityLabel={`Delete ${goal.text}`} onPress={() => setMode('delete')} />
           </View>

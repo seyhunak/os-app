@@ -108,6 +108,8 @@ export interface GoalReminder {
   at: Date;
   title: string;
   body: string;
+  /** The goal it can mark delivered, when that's what it's about. */
+  delivers?: number;
 }
 
 const at = (day: string, hour: number) => {
@@ -135,6 +137,7 @@ export function goalReminders(open: Goal[], now: Date): GoalReminder[] {
           at: eve,
           title: `Tomorrow: ${promise(c.what, c.who)}`,
           body: still.length ? `Still to deliver: ${still.map((d) => d.text).join(' · ')}` : `${c.who} is expecting it on ${shortDay(c.by)}.`,
+          delivers: g.id,
         });
       }
     } else if (c.by >= localDay(now)) {

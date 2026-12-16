@@ -36,13 +36,13 @@ This builds a development version and starts the Expo dev server it needs.
 ### iPhone
 
 1. Connect your iPhone, unlock it and trust your Mac. Turn on **Settings → Privacy & Security → Developer Mode** if it's offered.
-2. Generate the iOS project. Run it again after updating, since the app now uses SQLite, notifications and native modules for the model and the voice:
+2. Generate the iOS project. Run it again after updating, since the app now uses SQLite, notifications, native modules for the model and the voice, and extensions for the widget and the share sheet:
 
 ```bash
 cd app && npx expo prebuild --platform ios
 ```
 
-3. Set up signing. Open `app/ios/OS.xcworkspace` in Xcode, select the **OS** target, and choose your team under **Signing & Capabilities**. If the bundle ID is taken, set `ios.bundleIdentifier` in `app/app.json` to your own, such as `com.yourname.os`, then generate the project again with the command above.
+3. Set up signing. Open `app/ios/OS.xcworkspace` in Xcode, select the **OS** target, and choose your team under **Signing & Capabilities**. Do the same for the **ExpoWidgetsTarget** and **expo-sharing-extension** targets. Generating the project again can clear these, so check them after. If the bundle ID is taken, set `ios.bundleIdentifier` in `app/app.json` to your own, such as `com.yourname.os`, and change the other `dev.osapp.os` identifiers under `plugins` to match, then generate the project again with the command above.
 4. Build and install a Release build, which runs on its own without your Mac:
 
 ```bash
