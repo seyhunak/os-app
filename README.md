@@ -69,7 +69,7 @@ Apple Calendar and Apple Reminders are the exception: they're on the phone, so e
 
 Older briefs still open. Their signals and noise show the same way, without the sections Today no longer has.
 
-Tap **Update** at the top of the app any time to log what you've done. Updates go into a ledger, which can only be added to. Each brief reads only the updates logged since the last AI-written brief (at most 10), and carries what still matters forward in its short "Note for Next Brief", so your signals reflect work your tools can't see without resending old updates.
+Tap **Update** at the top of the app any time to log what you've done. Updates go into a ledger, which can only be added to. Each brief reads only the updates logged since the last AI-written brief (at most 20), and carries what still matters forward in its short "Note for Next Brief", so your signals reflect work your tools can't see without resending old updates.
 
 ## The Today screen
 
@@ -178,34 +178,35 @@ Earlier versions ran a server on your Mac, reached over Tailscale. The app no lo
 
 Tools are listed here as they are in Settings: by category, A to Z.
 
-| Category | Tool | What OS reads |
+| Category | Tool | What a brief uses |
 |---|---|---|
-| Apple | Apple Calendar | Titles, times, calendar name, location and attendee names for the rest of this week (through Sunday), from every calendar on the iPhone, including iCloud and accounts added in iOS Settings. Birthdays and canceled events are left out. Read on the phone |
-| | Apple Reminders | Up to 30 open reminders across your lists, soonest due first: title, list, due date and notes, with overdue ones marked. Read on the phone |
-| Calendar | Calendly | Event names, times and invitee names for bookings this week |
-| | Google Calendar | Titles, times and attendee names for the rest of this week (through Sunday), on your primary calendar |
-| | Zoom | Topics and times of your meetings this week |
-| Chat | Microsoft Teams | The latest message in each chat active in the last 7 days, as plain text |
-| | Slack | The 10 latest messages in up to 5 channels you belong to |
-| Code | GitHub | Open issues and pull requests assigned to you |
-| | GitLab | Open issues and merge requests assigned to you |
-| | Jira | Unresolved issues assigned to you |
-| | Linear | Your 50 latest issues |
-| | Sentry | Unresolved issues assigned to you, seen in the last 14 days |
+| Apple | Apple Calendar | Titles, times, calendar name, location and attendee names for the day's events, from every calendar on the iPhone, including iCloud and accounts added in iOS Settings. Birthdays, canceled events and what OS added itself are left out. Read on the phone |
+| | Apple Reminders | Up to 30 reminders due that day or overdue, across your lists: title, list, due date and notes. What OS added itself is left out. Read on the phone |
+| Calendar | Calendly | Event names, times and invitee names for the day's bookings |
+| | Google Calendar | Titles, times and attendee names for the day's events, on your primary calendar |
+| | Zoom | Topics and times of the day's meetings |
+| Chat | Microsoft Teams | The latest message in each chat active in the last 24 hours, as plain text |
+| | Slack | Messages from the last 24 hours, up to 10 in each of 5 channels you belong to |
+| Code | GitHub | Open issues and pull requests assigned to you, updated in the last 24 hours |
+| | GitLab | Open issues and merge requests assigned to you, updated in the last 24 hours |
+| | Jira | Unresolved issues assigned to you, updated in the last 24 hours |
+| | Linear | Issues updated in the last 24 hours, and their state |
+| | Sentry | Unresolved issues assigned to you, seen in the last 24 hours |
 | CRM | HubSpot | Names, stages, close dates and amounts of open deals |
 | | Salesforce | Names, stages, close dates and amounts of open opportunities you own |
-| Email | Gmail | Sender, subject, date, unread state and a short preview of your last 5 emails from the last 3 days |
-| | Outlook | Sender, subject, date, unread state and a short preview of your last 5 inbox emails from the last 3 days |
-| Files and docs | Google Drive | Names and owners of files changed in the last 7 days |
-| | Notion | Titles of pages changed in the last 7 days |
+| Email | Gmail | Sender, subject, date, unread state and a short preview of up to 5 emails from the last 24 hours |
+| | Outlook | Sender, subject, date, unread state and a short preview of up to 5 inbox emails from the last 24 hours |
+| Files and docs | Google Drive | Names and owners of files changed in the last 24 hours |
+| | Notion | Titles of pages changed in the last 24 hours |
 | News | Hacker News | AI-related stories from the front page. No account needed |
-| Tasks | Asana | Your open tasks and due dates |
-| | ClickUp | Open tasks assigned to you, their lists and due dates |
-| | Google Tasks | Open tasks, due dates and notes from up to 10 task lists |
-| | Microsoft To Do | Open tasks and due dates from up to 10 lists |
-| | Todoist | Your open tasks |
-| | Trello | Open cards assigned to you and their due dates |
+| Tasks | Asana | Your tasks due that day or overdue |
+| | ClickUp | Tasks assigned to you, due that day or overdue, and their lists |
+| | Google Tasks | Tasks due that day or overdue, with notes, from up to 10 task lists |
+| | Microsoft To Do | Tasks due that day or overdue, from up to 10 lists |
+| | Todoist | Your tasks due that day or overdue |
+| | Trello | Cards assigned to you, due that day or overdue |
 
+- **One day at a time.** A brief is about today, or tomorrow for a night brief. Some tools return more than that, such as older issues or tomorrow's meetings. OS drops the rest before the model sees it, though it can stay in the 7-day cache on your phone.
 - **Only what you select.** A brief reads the tools you ticked in Settings and nothing else, even if other tools are connected in your Composio account.
 - **Read-only.** OS only calls read operations on the tools you connect through Composio. It can't send, post or delete anything there.
 - **Stored on your phone.** Summaries are cached in the app's SQLite database for 7 days. Briefs and your updates stay until you delete them or erase the app's data in Settings.
@@ -269,7 +270,7 @@ Your briefs are written by a model that runs on your phone. Nothing you read or 
 
 **Memory and speed.** Qwen 3.5 keeps full attention on only one layer in four, so the long context is cheap and the model needs about 3 GB while it's loaded. The app asks iOS for the increased-memory-limit and extended-virtual-addressing entitlements, set in `app/app.json`, so it can hold that. The model is unloaded 3 minutes after its last use. Expect a brief to take a minute or two on a recent iPhone.
 
-**Fitting the prompt.** The prompt uses Qwen's ChatML format, with OS's instructions as the system turn and thinking turned off, so the model writes the brief straight away. The answer can be up to 4,500 tokens. If your tool data is too long for the rest of the context, it's trimmed evenly across sources, oldest items first, so the prompt and the answer always fit.
+**Fitting the prompt.** The prompt uses Qwen's ChatML format, with OS's instructions as the system turn and thinking turned off, so the model writes the brief straight away. The answer can be up to 3,000 tokens. If your tool data is too long for the rest of the context, it's trimmed evenly across sources, oldest items first, so the prompt and the answer always fit.
 
 How a brief is written:
 
@@ -325,7 +326,7 @@ npm run typecheck
 
 `npm test` runs the app tests (`node:test` through `tsx`). The core's store runs on `node:sqlite` in the tests and on `expo-sqlite` on the phone, with the same SQL.
 
-The CI workflow in `.github/workflows/ci.yml` runs the same two checks, but it's turned off to save GitHub Actions minutes. Run both locally before merging.
+The CI workflow in `.github/workflows/ci.yml` runs the same two checks on every pull request and every push to `main`, on Node 22 and 24. Run both locally first; it's quicker.
 
 ## Contributing
 
@@ -351,7 +352,9 @@ Reporting a security problem? See [SECURITY.md](SECURITY.md).
 - No brief is written until the model is downloaded (2.6 GB).
 - Reading aloud is iOS only (iOS 18 or newer), and English only.
 - Google Drive, Trello, Jira and GitLab haven't been tried on real accounts yet, and neither have Calendly and HubSpot with real bookings or deals. Salesforce, ClickUp, Microsoft To Do, Microsoft Teams, Zoom and Sentry are new and untested on real accounts, and Composio's default sign-in may not grant what some of them need to read, such as Teams chats or Sentry events. A tool that fails is named in the brief.
-- Calendars cover this week only, through Sunday, so next week's meetings don't appear until Monday. Email covers your last 5 from the last 3 days.
+- A brief covers one day: its meetings, tasks due by then, and the last 24 hours of email, chat and edits. A task without a due date doesn't appear.
+- Moving a synced event more than two years ahead shows its goal as removed from Calendar.
+- Listening to a brief still reads out items from tools you've turned off since it was written.
 - You can select the tools listed above. Other Composio tools need a collector first.
 - Apple Calendar and Apple Reminders are iPhone only. Android has no Reminders, and its calendar isn't read yet.
 - Apple Notes can't be read or written: iOS gives apps no way to. Sharing a goal there makes a copy.
