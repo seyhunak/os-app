@@ -43,7 +43,7 @@ function appleItems(): PhoneSync {
     if (!item) throw new Error('Read it before changing it');
     return item;
   };
-  const toEvent = (e: Calendar.ExpoCalendarEvent, inHome: boolean): SyncEvent => ({ id: e.id, inHome, repeats: Boolean(e.recurrenceRule), marker: e.url ?? null, title: e.title ?? '', notes: e.notes ?? '', day: dayOf(e.startDate) ?? '' });
+  const toEvent = (e: Calendar.ExpoCalendarEvent, inHome: boolean): SyncEvent => ({ id: e.id, inHome, repeats: Boolean(e.recurrenceRule), marker: e.url ?? null, title: e.title ?? '', notes: e.notes ?? '', day: dayOf(e.startDate) ?? '', start: iso(e.startDate) ?? '' });
   const toReminder = (r: Calendar.ExpoCalendarReminder, inHome: boolean): SyncReminder => ({ id: r.id!, inHome, repeats: Boolean(r.recurrenceRule), marker: r.url ?? null, title: r.title ?? '', due: dayOf(r.dueDate), done: Boolean(r.completed) });
 
   return {
@@ -112,6 +112,13 @@ function appleItems(): PhoneSync {
       const end = new Date(midnight(item.day));
       end.setHours(23, 59, 0, 0);
       const made = await home.createEvent({ title: item.title, notes: item.notes, url: item.marker ?? undefined, startDate: midnight(item.day), endDate: end.toISOString(), allDay: true });
+      events.set(made.id, made);
+      return made.id;
+    },
+
+    async createBlock(homeId, item) {
+      const home = await Calendar.ExpoCalendar.get(homeId);
+      const made = await home.createEvent({ title: item.title, notes: item.notes, url: item.marker, startDate: item.start, endDate: item.end });
       events.set(made.id, made);
       return made.id;
     },

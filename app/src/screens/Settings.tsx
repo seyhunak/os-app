@@ -9,6 +9,10 @@ import { DEFAULT_VOICE_SETTINGS, type VoiceSettings } from '../core/os';
 import { PHONON_MODEL, PHONON_VOICES, phononVoiceName } from '../core/voice';
 import { deletePhonon, downloadPhonon, hasPhonon, phononAvailable } from '../speech';
 import { deleteLocalModel } from '../llm';
+import { backgroundSupported, scheduleBackground } from '../background';
+import { BackgroundSection } from '../BackgroundSection';
+import { lockKey } from '../device';
+import { OSInbox } from '../../modules/inbox';
 import { ModelDownload } from '../ModelDownload';
 
 const DOTS = '••••••••••••';
@@ -65,6 +69,10 @@ function DataSection({ api, onErased }: { api: Api; onErased(): void }) {
   const erase = async () => {
     try {
       const { leftInApple } = await api.eraseEverything();
+      // Anything Siri left that OS hasn't taken yet, and the background reads.
+      OSInbox?.take();
+      lockKey(false);
+      await scheduleBackground(false).catch(() => undefined);
       await Promise.all([deleteLocalModel().catch(() => undefined), deletePhonon().catch(() => undefined)]);
       setConfirm(false);
       // An alert, since this screen goes as soon as there's no key.
@@ -182,6 +190,11 @@ export function SettingsScreen({ api, status, onChanged }: { api: Api; status: S
       <Section title="Model" collapsed={model.configured} summary={model.summary}>
         <ModelSection onChanged={onChanged} />
       </Section>
+      {backgroundSupported ? (
+        <Section title="Background" collapsed summary={status.backgroundRefresh ? 'On' : 'Off'}>
+          <BackgroundSection api={api} on={Boolean(status.backgroundRefresh)} onChanged={onChanged} />
+        </Section>
+      ) : null}
       <Section title="Your data">
         <DataSection api={api} onErased={onChanged} />
       </Section>

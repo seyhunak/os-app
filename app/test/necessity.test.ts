@@ -143,6 +143,8 @@ describe('goal reminders', () => {
     const draft = goal({ id: 2, commitment: { who: 'Sam', what: 'train together', by: '2026-12-20', sentAt: null } });
     const list = goalReminders([sent, draft, goal({ id: 3, commitment: null })], WED);
     assert.deepEqual(list.map((r) => [r.id, r.at.getDate(), r.at.getHours()]), [['commit-eve-1-2026-12-18', 17, 18], ['commit-send-2', 17, 9]]);
+    // Only the one about a deadline can mark it delivered.
+    assert.deepEqual(list.map((r) => r.delivers), [1, undefined]);
     assert.equal(list[0]!.title, 'Tomorrow: Show Ana a working demo');
     assert.equal(list[0]!.body, 'Still to deliver: Record the walkthrough');
     assert.deepEqual(goalReminders([sent], new Date(2026, 11, 17, 19)), []);

@@ -8,6 +8,8 @@ import { SwipeRow } from '../SwipeRow';
 import type { Api } from '../api';
 import { useRefresh } from '../refresh';
 import { autoBriefFor, freshness } from '../staleBrief';
+import { shortDay } from '../core/commit';
+import { planItem, PLANNED } from '../core/plan';
 import { parseBrief, type NoiseItem, type Priority } from '../parseBrief';
 import { onScreen, signalNoise, type SignalNoise } from '../todayLayout';
 import { Button, display, ErrorNote, F, Loading, message, R, Screen, useColors } from '../ui';
@@ -216,7 +218,49 @@ function ToolFilter({ split, only, onOnly }: { split: SignalNoise; only: string 
 
 // ——— The page ——————————————————————————————————————————————————————
 
-function FrontPage({ brief, wide, selected }: { brief: Brief; wide: boolean; selected: string[] }) {
+const hm = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+/** Puts the first signals in free time in Apple Calendar, and says where they went. */
+function PlanButton({ api, kind, signals }: { api: Api; kind: Kind; signals: Priority[] }) {
+  const c = useColors();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [plan, setPlan] = useState<Awaited<ReturnType<Api['planDay']>> | null>(null);
+  const first = Math.min(PLANNED, signals.length);
+  const add = async () => {
+    setBusy(true);
+    try {
+      setPlan(await api.planDay(kind, signals.map(planItem)));
+      setError(null);
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <View style={{ gap: 10 }}>
+      {plan ? (
+        <View accessibilityLiveRegion="polite" style={{ gap: 4 }}>
+          <Text style={{ color: c.text, fontFamily: F.sansMedium, fontSize: 15, lineHeight: 21 }}>{`In Apple Calendar for ${shortDay(plan.day)}`}</Text>
+          {plan.blocks.map((b) => (
+            <Text key={b.start.getTime()} style={{ color: c.ink2, fontFamily: F.text, fontSize: 15, lineHeight: 22 }}>
+              <Text style={{ color: c.cool, fontFamily: F.mono, fontSize: 13 }}>{`${hm(b.start)}–${hm(b.end)}  `}</Text>{b.title}
+            </Text>
+          ))}
+          {plan.left ? <Text style={{ color: c.muted, fontFamily: F.sans, fontSize: 13, lineHeight: 18 }}>{`No room for ${plan.left} more.`}</Text> : null}
+        </View>
+      ) : null}
+      <ErrorNote message={error} />
+      <Button label={plan ? 'Plan again' : first === 1 ? 'Plan this signal' : `Plan the top ${first} signals`} variant="secondary" busy={busy} onPress={() => void add()} />
+      <Text style={{ color: c.muted, fontFamily: F.sans, fontSize: 13, lineHeight: 19 }}>
+        Adds them to the OS calendar in Apple Calendar, in time that's free there between 9:00 and 21:00. Planning again replaces blocks that haven't started. With iCloud on, they go to your iCloud.
+      </Text>
+    </View>
+  );
+}
+
+function FrontPage({ api, brief, wide, selected, plannable }: { api: Api; brief: Brief; wide: boolean; selected: string[]; plannable: boolean }) {
   const c = useColors();
   const [only, setOnly] = useState<string | null>(null);
   const parsed = useMemo(() => parseBrief(brief.markdown, brief.sources.map((s) => s.name)), [brief]);
@@ -235,6 +279,7 @@ function FrontPage({ brief, wide, selected }: { brief: Brief; wide: boolean; sel
   // A tool deselected in Settings while it was the filter falls back to all of them.
   const filter = only && selected.includes(only) ? only : null;
   const split = signalNoise(parsed, brief.sources, selected, filter);
+  const planned = filter ? signalNoise(parsed, brief.sources, selected, null).signals : split.signals;
   return (
     <View style={{ gap: 32 }}>
       <Masthead brief={brief} greeting={greeting} wide={wide} />
@@ -248,6 +293,7 @@ function FrontPage({ brief, wide, selected }: { brief: Brief; wide: boolean; sel
         ) : parsed.prioritiesText && !parsed.priorities.length && !filter ? <Markdown source={parsed.prioritiesText} /> : (
           <Text style={{ color: c.muted, fontFamily: F.text, fontSize: 15 }}>No signals today.</Text>
         )}
+        {plannable && planned.length ? <PlanButton api={api} kind={brief.kind} signals={planned} /> : null}
         {split.noise.length ? (
           <Collapsible title="noise" aside={`${count(split.noise.length, 'item')} left out`} defaultOpen={false}>
             <LeftOut items={split.noise} />
@@ -388,7 +434,7 @@ export function TodayScreen({ api, selected, hasSchedules, onSchedule }: { api: 
         onClose={closeProgress}
       />
       {stale && latest ? <StaleNote brief={latest} generating={generating} /> : null}
-      {current ? <FrontPage key={current.id} brief={current} wide={wide} selected={selected} /> : <Text style={{ color: c.muted, fontFamily: F.text, fontSize: 18 }}>No briefs yet. Write your first one below.</Text>}
+      {current ? <FrontPage key={current.id} api={api} plannable={api.canPlan && current === latest && !stale} brief={current} wide={wide} selected={selected} /> : <Text style={{ color: c.muted, fontFamily: F.text, fontSize: 18 }}>No briefs yet. Write your first one below.</Text>}
 
       {!hasSchedules ? (
         <View style={{ gap: 10 }}>

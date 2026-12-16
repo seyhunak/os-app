@@ -4,17 +4,21 @@ import { GeistMono_400Regular, GeistMono_500Medium } from '@expo-google-fonts/ge
 import { useFonts } from 'expo-font';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Pressable, Text, View } from 'react-native';
+import { Alert, AppState, Platform, Pressable, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Notifications from 'expo-notifications';
+import * as Sharing from 'expo-sharing';
+import { OSInbox } from './modules/inbox';
 import type { Api, Status } from './src/api';
-import { openOs } from './src/device';
-import { RefreshContext } from './src/refresh';
+import { deliveredIn, openOs } from './src/device';
+import { backgroundSupported, scheduleBackground } from './src/background';
+import { sharedText } from './src/incoming';
+import { RefreshContext, type RefreshState } from './src/refresh';
 import { ComposioScreen, FirstBriefScreen, isOnboarded, ToolsScreen } from './src/screens/Onboarding';
 import { GoalsScreen } from './src/screens/Goals';
 import { SchedulesScreen } from './src/screens/Schedules';
 import { SettingsScreen } from './src/screens/Settings';
-import { TodayScreen } from './src/screens/Today';
+import { kindForHour, TodayScreen } from './src/screens/Today';
 import { UpdateModal } from './src/UpdateModal';
 import { ErrorNote, F, Loading, message, R, Screen, ThemeProvider, Title, useColors } from './src/ui';
 import { VoiceProvider } from './src/VoiceControls';
@@ -58,13 +62,13 @@ function Header({ onUpdate }: { onUpdate(): void }) {
   );
 }
 
-/** Says a scheduled brief is being written, so the Today screen's wait makes sense. */
-function ScheduledBanner({ writing }: { writing: boolean }) {
+/** Says which brief is being written, so the Today screen's wait makes sense. */
+function WritingBanner({ writing }: { writing: string | null }) {
   const c = useColors();
   if (!writing) return null;
   return (
     <View accessibilityLiveRegion="polite" style={{ paddingHorizontal: 20, paddingVertical: 8, backgroundColor: c.deep, borderBottomWidth: 1, borderColor: c.line }}>
-      <Text style={{ color: c.text, fontFamily: F.sans, fontSize: 13, lineHeight: 18 }}>Writing your scheduled brief…</Text>
+      <Text style={{ color: c.text, fontFamily: F.sans, fontSize: 13, lineHeight: 18 }}>{`Writing ${writing}…`}</Text>
     </View>
   );
 }
@@ -77,7 +81,9 @@ function Root() {
   const [toolsDone, setToolsDone] = useState(false);
   const [tab, setTab] = useState<Tab>('today');
   const [updating, setUpdating] = useState(false);
-  const [refresh, setRefresh] = useState({ refreshKey: 0, writingScheduled: false });
+  const [refresh, setRefresh] = useState<RefreshState>({ refreshKey: 0, writing: null });
+  const [draft, setDraft] = useState<string | null>(null);
+  const clearDraft = useCallback(() => setDraft(null), []);
 
   useEffect(() => {
     openOs().then(setApi, (e) => setError(message(e)));
@@ -98,34 +104,88 @@ function Root() {
 
   /** Writes a scheduled brief whose time has passed, when the app opens, comes back, or a reminder is tapped. */
   const running = useRef(false);
+  /** Asked for again while one was being written, such as by Siri. */
+  const again = useRef(false);
   const runDue = useCallback(async () => {
-    if (!api || running.current) return;
+    if (!api) return;
+    if (running.current) {
+      again.current = true;
+      return;
+    }
     running.current = true;
     try {
-      if (!api.hasDueSchedule()) return;
-      setRefresh((r) => ({ ...r, writingScheduled: true }));
-      const brief = await api.runDueSchedule().catch(() => null);
-      setRefresh((r) => ({ refreshKey: r.refreshKey + (brief ? 1 : 0), writingScheduled: false }));
+      // What Siri and Shortcuts left comes first, so the brief below reads it.
+      const waiting = OSInbox?.take();
+      for (const { text, at } of waiting?.updates ?? []) await api.addUpdate(text, at).catch(() => undefined);
+      const due = api.hasDueSchedule();
+      if (!due && !waiting?.brief) return;
+      if (waiting?.brief) setTab('today');
+      setRefresh((r) => ({ ...r, writing: due ? 'your scheduled brief' : 'your brief' }));
+      // A schedule that's due is the brief that was asked for, so only one is written.
+      const brief = await (due ? api.runDueSchedule() : api.generateBrief(kindForHour(new Date().getHours()))).catch((e) => {
+        if (waiting?.brief) Alert.alert("Your brief wasn't written", message(e));
+        return null;
+      });
+      setRefresh((r) => ({ refreshKey: r.refreshKey + (brief ? 1 : 0), writing: null }));
     } finally {
       running.current = false;
+      if (again.current) {
+        again.current = false;
+        void runDue();
+      }
     }
   }, [api]);
   useEffect(() => {
     if (!api || !status || !isOnboarded(status)) return;
     void runDue();
     void api.syncApple();
+    if (backgroundSupported) void scheduleBackground(Boolean(status.backgroundRefresh)).catch(() => undefined);
+    /** Opens the update box with what another app shared, to look over and save. */
+    const takeShared = () => {
+      if (Platform.OS !== 'ios') return;
+      try {
+        const text = sharedText(Sharing.getSharedPayloads());
+        Sharing.clearSharedPayloads();
+        if (!text) return;
+        setDraft(text);
+        setUpdating(true);
+      } catch {
+        // Nothing to take, or a build without the share extension.
+      }
+    };
+    takeShared();
+    const asked = OSInbox?.addListener('onChange', () => void runDue());
     const appState = AppState.addEventListener('change', (next) => {
       if (next !== 'active') return;
+      takeShared();
       void runDue();
       // Goal reminders are one-off dates, so they're set again for the days ahead.
       api.syncGoalReminders();
       void api.syncApple();
     });
+    /** Marks the goal delivered when that's the button that was tapped. */
+    const deliver = (response: Notifications.NotificationResponse | null): boolean => {
+      const id = response && deliveredIn(response);
+      if (!id) return false;
+      // Forgotten first, so a goal opened again later isn't delivered by the same tap.
+      Notifications.clearLastNotificationResponse();
+      setTab('goals');
+      api.setDelivered(id, true).then(
+        () => setRefresh((r) => ({ ...r, refreshKey: r.refreshKey + 1 })),
+        // Deleted since the reminder was set.
+        () => undefined,
+      );
+      return true;
+    };
+    // The tap that started the app came before anything was listening.
+    deliver(Notifications.getLastNotificationResponse());
     const tapped = Notifications.addNotificationResponseReceivedListener((response) => {
+      if (deliver(response)) return;
       if (response.notification.request.content.data?.goals === true) setTab('goals');
       else void runDue();
     });
     return () => {
+      asked?.remove();
       appState.remove();
       tapped.remove();
     };
@@ -150,8 +210,8 @@ function Root() {
     return (
       <VoiceProvider value={status.voice}>
         <Header onUpdate={() => setUpdating(true)} />
-        <ScheduledBanner writing={refresh.writingScheduled} />
-        <UpdateModal api={api} visible={updating} onClose={() => setUpdating(false)} />
+        <WritingBanner writing={refresh.writing} />
+        <UpdateModal api={api} visible={updating} draft={draft} onDraftUsed={clearDraft} onClose={() => setUpdating(false)} />
         <View style={{ flex: 1 }}>
           {tab === 'today' ? <TodayScreen api={api} selected={status.selectedToolkits} hasSchedules={status.hasSchedules} onSchedule={() => setTab('schedule')} /> : null}
           {tab === 'goals' ? <GoalsScreen api={api} /> : null}

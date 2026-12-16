@@ -82,7 +82,8 @@ const PLACEHOLDER = /^\[\s*<?\s*(?:source|tool)\s*>?\s*\]\s*/i;
  * name written with only its closing bracket or with a colon, as in "Apple Reminders] German A1".
  */
 export function tidyOpening(text: string, knownSources: string[] = []): string {
-  let line = text.replace(PLACEHOLDER, '');
+  // The prompt writes blanks as [<Tool>], and a model may fill one in without dropping the angle brackets.
+  let line = text.replace(PLACEHOLDER, '').replace(/^\[\s*<\s*([^\]<>]+?)\s*>\s*\]/, '[$1]');
   for (const name of knownSources) {
     const opening = new RegExp(`^\\[?${escapeRegExp(name)}\\s*[\\]:]\\s*`, 'i');
     if (opening.test(line)) return `[${name}] ${line.replace(opening, '')}`;

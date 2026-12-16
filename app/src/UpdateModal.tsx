@@ -2,15 +2,19 @@ import { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Api, LedgerEntry } from './api';
+import { UPDATE_LIMIT } from './core/os';
+import { withDraft } from './incoming';
 import { Button, ErrorNote, message, useColors, F } from './ui';
 
-const MAX_LENGTH = 1000;
 const RECENT = 3;
 
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-/** A short note on what you've done. It goes into the ledger, and every brief reads it. */
-export function UpdateModal({ api, visible, onClose }: { api: Api; visible: boolean; onClose(): void }) {
+/**
+ * A short note on what you've done. It goes into the ledger, and every brief reads it. `draft` is
+ * what another app shared, to look over before it's saved.
+ */
+export function UpdateModal({ api, visible, draft, onDraftUsed, onClose }: { api: Api; visible: boolean; draft: string | null; onDraftUsed(): void; onClose(): void }) {
   const c = useColors();
   const insets = useSafeAreaInsets();
   const [text, setText] = useState('');
@@ -25,6 +29,13 @@ export function UpdateModal({ api, visible, onClose }: { api: Api; visible: bool
     setError(null);
     api.ledger().then((r) => setRecent(r.entries.slice(0, RECENT))).catch(() => setRecent([]));
   }, [api, visible]);
+
+  useEffect(() => {
+    if (!visible || !draft) return;
+    setText((typed) => withDraft(typed, draft));
+    setSaved(false);
+    onDraftUsed();
+  }, [visible, draft, onDraftUsed]);
 
   const save = async () => {
     setBusy(true);
@@ -53,7 +64,7 @@ export function UpdateModal({ api, visible, onClose }: { api: Api; visible: bool
                 accessibilityLabel="Your update"
                 autoFocus
                 multiline
-                maxLength={MAX_LENGTH}
+                maxLength={UPDATE_LIMIT}
                 value={text}
                 onChangeText={(value) => { setText(value); setSaved(false); }}
                 placeholder="For example: sent the proposal to Sam and fixed the login bug."

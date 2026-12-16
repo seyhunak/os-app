@@ -29,6 +29,7 @@ Its **Goals** tab is built on [necessity](#goals-make-it-necessary): who you wan
 │ - Qwen 3.5 4B (llama.rn): writes briefs  │ once │ Qwen (Ollama registry),  │
 │ - Phonon: reads briefs aloud (iOS)       │      │ Phonon (GitHub)          │
 │ - EventKit: Apple Calendar, Reminders    │      │                          │
+│ - Siri, widgets, share sheet (iOS)       │      │                          │
 └──────────────────────────────────────────┘      └──────────────────────────┘
 ```
 
@@ -94,11 +95,11 @@ All four are needed to save. From then on the question isn't "Am I ready?" but *
 
 - **Deliverables.** List up to 7 things under that question and tick them off. Each is due on the deadline unless you give it a day of its own.
 - **OS suggests a promise from the goal's wording.** Learning: teach what you've learned, in a 20-minute session. Writing: show the draft. Building or shipping: show a working demo. Fitness: train together. Meeting people: have someone over for dinner. Anything else: show your progress.
-- **You send it, not OS.** OS drafts the message, such as "Hi Ana — I'd like to show you a working demo on Fri 18 Dec. Does that work for you?", and **share draft** hands it to your own Messages, Mail or WhatsApp. Tap **I sent it** once it's out. Changing who, what or the day makes it a draft again, since that person has to hear about it.
+- **You send it, not OS.** OS drafts the message, such as "Hi Ana — I'd like to show you a working demo on Fri 18 Dec. Does that work for you?", and **share draft** hands it to your own Messages, Mail or WhatsApp. Tap **I sent it** once it's out. On an iPhone with an account in the Mail app, **email it** opens the draft as an email for you to address and send, and OS marks it as sent when Mail says it was. Changing who, what or the day makes it a draft again, since that person has to hear about it.
 - **Delivered.** When the person has it, tap **delivered**. Ticking every deliverable doesn't do that for you: the promise is kept when they get it. You can reopen a goal from the delivered list.
 - **Past the deadline,** a goal stays open and asks whether it was delivered or needs a new day.
 - **Up to 5 open goals,** soonest deadline first. They aren't tied to a week.
-- **Two reminders.** At 18:00 the evening before a deadline, with what's still to deliver, and at 09:00 the next morning while a message is drafted but not sent. They're set again each time you open the app.
+- **Two reminders.** At 18:00 the evening before a deadline, with what's still to deliver, and at 09:00 the next morning while a message is drafted but not sent. They're set again each time you open the app. On an iPhone, touch and hold the evening one for a **Delivered** button, which opens OS and marks the goal delivered.
 - **Share to Notes.** Opens the share sheet with the goal as plain text, for you to pick Notes. iOS gives apps no way to read Notes or write to it directly, so it's a copy, not a sync. On Android it's **share as text**.
 
 ### Apple Calendar and Reminders
@@ -128,12 +129,44 @@ It works both ways. Tick, rename or move a reminder and the goal or deliverable 
 
 **Goals from before.** Open goals from the Weekly Big 3 this week and last become open goals, with their commitments. Finished ones are under **delivered** and older ones under **earlier**, where you can pick them up again. Saved goals are still offered as one-tap picks for a new goal.
 
+## On your iPhone
+
+OS reaches a few places outside the app. All of these are iPhone only, and OS sends nothing in them anywhere. What you plan goes where Apple Calendar keeps it, such as iCloud.
+
+**Siri and Shortcuts.** Two actions, in the Shortcuts app and by voice:
+
+- **Log an Update:** "Log an update in OS" asks what you've done and adds it without opening the app. A shortcut can hand it any text up to 1,000 characters, such as a note's, which is the way to get something out of Apple Notes.
+- **Write My Brief:** "Write my brief in OS" opens the app and writes the brief that fits the time of day. If a schedule is due, it writes that one instead.
+
+What you say waits on the phone until OS next runs, then goes into your ledger with the time you said it.
+
+**Widget.** **Today**, in small and medium for the Home Screen, and two sizes for the Lock Screen. It shows your top signal and the nearest promise with the days left. It changes at midnight on its own, and asks you to open OS once the brief is from an earlier day. If you hide Lock Screen content while the phone is locked, its text is hidden too.
+
+**Live Activity.** On a goal due today or tomorrow, tap **show on lock screen**. The promise stays on the Lock Screen and in the Dynamic Island, with how much you've delivered and what's next. It's one goal at a time, and iOS ends it after 8 hours.
+
+**Plan the day.** Under today's newest brief, **Plan the top 3 signals** puts them in Apple Calendar: an hour for a critical signal, half an hour for the rest, in time that's free between 9:00 and 21:00. When today has no room, it uses tomorrow, and a night brief always plans the day ahead.
+
+- It works with Apple sync off, and asks for Calendar access the first time. The blocks go in OS's own calendar and never become goals.
+- Free time is what Apple Calendar shows. Meetings that are only in a Google or Outlook account you haven't added to your iPhone aren't seen. All-day events don't count as busy.
+- Planning again replaces the day's blocks that haven't started, including ones you moved within the OS calendar.
+- The model isn't involved: OS places the signals the brief already chose.
+
+**Share to OS.** In another app, share selected text or a link and pick OS. It opens with the update box filled in, for you to look over and save. Only text and links are offered, not files or pictures.
+
+**Background refresh.** Off until you turn it on in **Settings → Background**. iOS then lets OS read your tools while it's closed, from 05:00, so the day's first brief has them already. iOS decides when, and may skip a day. Two things to know:
+
+- It spends the day's one read, so that brief uses what was there when it ran. "Refetch" gets the latest.
+- Your Composio key has to be readable while the phone is locked, once you've unlocked it after a restart. Turning it off puts the stricter lock back.
+
+The brief itself is still written when you open OS: the model is too big to run in the background.
+
 ## Settings
 
 - **Tools:** collapses to how many tools you've selected, and starts open when none are. Tap it to expand. Inside, tools are grouped by category, with the categories and the tools in each listed A to Z. Each category shows how many of its tools you've selected, such as "code 2/5". **Apple** comes first, with Apple Calendar and Apple Reminders, the tools read on the iPhone itself: tick one and allow access when iOS asks. If you said no, its card offers **Open Settings**, since iOS only asks once. Tick any other tool to use it, and connect it through Composio if it isn't connected yet. The Apple group appears on iPhone only.
 - **Keys:** your Composio API key, kept in the phone's Keychain or Keystore. Once set, the section collapses to "Composio connected".
 - **Model:** downloads Qwen 3.5 4B, the model that writes your briefs, and shows its progress. You can remove it here too. Until it's on the phone the section starts open; then it collapses to "Qwen 3.5 4B · on this phone". See [The AI model](#the-ai-model).
 - **Voice:** downloads Phonon, the voice that reads briefs aloud, and picks one of its 13 voices. See [Voice](#voice). Collapses to the voice, such as "Phonon · Phonon".
+- **Background:** on an iPhone, lets OS read your tools while it's closed. Off by default. See [On your iPhone](#on-your-iphone).
 - **Your data:** what the app stores, and the button that erases it. See [Your data](#your-data).
 
 ## Voice
@@ -243,7 +276,7 @@ Each schedule has a kind (morning, afternoon, evening or night), a time and the 
 
 ## Rules OS follows
 
-- **One read per tool per day.** The first morning brief reads your tools, and later briefs reuse that data. "Refetch" is the only way to read again. Apple Calendar and Reminders are the exception: reading them costs nothing, so every brief reads them.
+- **One read per tool per day.** The first morning brief reads your tools, or background refresh does if it's on, and later briefs reuse that data. "Refetch" is the only way to read again. Apple Calendar and Reminders are the exception: reading them costs nothing, so every brief reads them.
 - **No extra Composio calls.** Your list of connected accounts is also kept for a day, so a fully cached brief or opening Settings calls nothing. A tool that fails is left alone for an hour.
 - **Evening and night briefs never read your Composio tools.** They use the day's data, so schedule a morning brief as well.
 - **A rate limit stops that tool until tomorrow.** OS doesn't retry.
@@ -306,8 +339,14 @@ app/src/core/models.ts   The on-device model's definition and Qwen's prompt form
 app/src/core/compose.ts  Brief prompts and the composer.
 app/src/screens/  The Today, Goals, Schedule and Settings screens, and onboarding.
 app/src/core/goals.ts  Goals: their limits, the line a brief reads, and goal reminders.
+app/src/core/plan.ts   Placing a brief's signals in free time.
 app/src/core/sync.ts   Two-way sync of goals with Apple Calendar and Reminders.
 app/src/goals/    The goal card, its form and the Apple sync card.
+app/src/glance.ts      What the widget and the Live Activity show. widgets.ios.tsx draws them.
+app/src/background.ts  Reading tools while the app is closed.
+app/src/incoming.ts    What the share sheet hands over, as the start of an update.
+app/native/       The Siri and Shortcuts actions. app/modules/inbox hands what they leave to the app.
+app/plugins/      Changes to the generated Xcode project.
 app/src/ui.tsx    The Lumen theme: colours, fonts and shared controls.
 app/src/llm.ts    The model's download, storage and llama.rn runtime, and shared download state.
 app/src/ModelDownload.tsx  The model download, in Settings and onboarding.
@@ -346,7 +385,7 @@ Reporting a security problem? See [SECURITY.md](SECURITY.md).
 
 - One person per phone. Briefs don't sync between devices.
 - No web app. A browser has no safe place to keep your API keys.
-- Scheduled briefs are written when you open the app or its reminder, not in the background.
+- Scheduled briefs are written when you open the app or its reminder, not in the background. Background refresh only reads your tools, and only when iOS lets it.
 - Up to 5 open goals. The reminder to send a drafted message is set for the next morning only, each time the app opens.
 - Android builds haven't been tested yet. iOS has.
 - The app needs a development or store build (`npm run ios`), since the model and the voice are native modules. It doesn't work in Expo Go.
@@ -360,7 +399,8 @@ Reporting a security problem? See [SECURITY.md](SECURITY.md).
 - Listening to a brief still reads out items from tools you've turned off since it was written.
 - You can select the tools listed above. Other Composio tools need a collector first.
 - Apple Calendar and Apple Reminders are iPhone only. Android has no Reminders, and its calendar isn't read yet.
-- Apple Notes can't be read or written: iOS gives apps no way to. Sharing a goal there makes a copy.
+- Apple Notes can't be read or written: iOS gives apps no way to. Sharing a goal there makes a copy, and a shortcut can hand a note's text to OS.
+- Siri, the widget, the Live Activity, planning the day, sharing to OS, emailing a draft from the app and background refresh are iPhone only.
 - Apple sync runs while the app is open, so a reminder ticked in Apple's app shows in OS the next time you open it.
 - OS never disconnects your accounts. Manage those at [composio.dev](https://composio.dev).
 

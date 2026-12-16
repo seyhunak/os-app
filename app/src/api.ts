@@ -13,6 +13,8 @@ export interface Status {
   selectedToolkits: string[];
   hasBriefs: boolean;
   hasSchedules: boolean;
+  /** Whether tools may be read while the app is closed. */
+  backgroundRefresh?: boolean;
 }
 
 export interface Toolkit {

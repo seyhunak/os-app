@@ -11,6 +11,7 @@ import { isOldKey, migrateOldCopy } from './core/migrate';
 import { createOs, type Os } from './core/os';
 import { reminders } from './core/schedule';
 import type { GoalReminder } from './core/goals';
+import { showGlance } from './widgets';
 
 const KIND_TITLE: Record<Schedule['kind'], string> = { morning: 'Morning brief', afternoon: 'Afternoon brief', evening: 'Evening brief', night: 'Night brief' };
 const OLD_AI_KEY = 'os.offlineOpenRouterKey';
@@ -31,11 +32,15 @@ function openSql(): Sql {
 
 /** Never carried to another phone, not even by an encrypted backup. */
 const THIS_PHONE: SecureStore.SecureStoreOptions = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
+/** The same, but readable while the phone is locked, once it's been unlocked since it was turned on. */
+const THIS_PHONE_LOCKED: SecureStore.SecureStoreOptions = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY };
+/** True while tools may be read in the background, which is mostly while the phone is locked. */
+let readWhileLocked = false;
 
 /** API keys stay in the iOS Keychain or Android Keystore, readable only by this app on this device. */
 const keychain: Secrets = {
   get: (key) => SecureStore.getItem(`os.secret.${key}`),
-  set: (key, value) => SecureStore.setItem(`os.secret.${key}`, value, THIS_PHONE),
+  set: (key, value) => SecureStore.setItem(`os.secret.${key}`, value, readWhileLocked ? THIS_PHONE_LOCKED : THIS_PHONE),
   delete: (key) => void SecureStore.deleteItemAsync(`os.secret.${key}`),
 };
 
@@ -81,16 +86,27 @@ export function setGoalReminders(list: GoalReminder[]): Promise<void> {
 }
 let settingGoals: Promise<void> = Promise.resolve();
 
+/** The kind of reminder that has a button for marking the goal delivered. */
+const DELIVER = 'deliver';
+
+/** The goal whose reminder's "Delivered" button was tapped, or null for any other tap. */
+export function deliveredIn(response: Notifications.NotificationResponse): number | null {
+  const id = response.notification.request.content.data?.goalId;
+  return response.actionIdentifier === DELIVER && typeof id === 'number' ? id : null;
+}
+
 async function scheduleGoals(list: GoalReminder[]): Promise<void> {
   try {
     await cancelWhere((goal) => goal);
     if (!list.length) return;
     const permission = await Notifications.getPermissionsAsync();
     if (!permission.granted && !(await Notifications.requestPermissionsAsync()).granted) return;
+    // It opens the app: iOS drops a button that doesn't when the app has been closed.
+    await Notifications.setNotificationCategoryAsync(DELIVER, [{ identifier: DELIVER, buttonTitle: 'Delivered', options: { opensAppToForeground: true } }]);
     for (const r of list) {
       await Notifications.scheduleNotificationAsync({
         identifier: r.id,
-        content: { title: r.title, body: r.body, data: { goals: true } },
+        content: { title: r.title, body: r.body, data: { goals: true, ...(r.delivers === undefined ? null : { goalId: r.delivers }) }, ...(r.delivers === undefined ? null : { categoryIdentifier: DELIVER }) },
         trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: r.at },
       });
     }
@@ -99,8 +115,12 @@ async function scheduleGoals(list: GoalReminder[]): Promise<void> {
   }
 }
 
-/** Saves the key again, since one from before keys were locked to this phone could still move to another. */
-function lockKey(): void {
+/**
+ * Saves the key again, so it's kept as the background setting needs it. One from before keys were
+ * locked to this phone could also still move to another until this.
+ */
+export function lockKey(whileLocked: boolean): void {
+  readWhileLocked = whileLocked;
   try {
     const key = keychain.get('composio');
     if (key) keychain.set('composio', key);
@@ -131,7 +151,7 @@ export function openOs(): Promise<Os> {
   os ??= (async () => {
     const store = new Store(openSql(), keychain);
     await migrate(store);
-    lockKey();
+    lockKey(store.getSetting('background_refresh') === 'on');
     // Whisper is gone: its speech models only take up space.
     try { const old = new Directory(Paths.document, 'whisper'); if (old.exists) old.delete(); } catch { /* left for next start */ }
     const instance = createOs({
@@ -141,6 +161,7 @@ export function openOs(): Promise<Os> {
       phone: phoneData,
       onSchedulesChanged: (schedules) => void setReminders(schedules),
       onGoalsChanged: (list) => void setGoalReminders(list),
+      onGlanceChanged: showGlance,
     });
     void setReminders(instance.listSchedules()).then(() => instance.syncGoalReminders());
     return instance;

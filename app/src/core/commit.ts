@@ -67,6 +67,9 @@ export function suggestCommitment(goal: string, now: Date): { what: string; by: 
 export const draftMessage = (c: Pick<Commitment, 'who' | 'what' | 'by'>) =>
   `Hi ${c.who.trim()} — I'd like to ${c.what.trim()} on ${shortDay(c.by)}. Does that work for you?`;
 
+/** The email's subject: the one thing the person has to answer. */
+export const draftSubject = (c: Pick<Commitment, 'by'>) => `Does ${shortDay(c.by)} work?`;
+
 /** The promise as it's shown, about the person: "Show Ana a working demo", or "Train together · Ana". */
 export function promise(what: string, who: string): string {
   const text = /\byou\b/i.test(what) ? what.replace(/\byou\b/i, () => who) : `${what} · ${who}`;

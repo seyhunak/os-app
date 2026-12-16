@@ -1,4 +1,5 @@
-import type { PhoneAccess, PhoneData, PhoneSource, PhoneSync, NewItem, SyncEvent, SyncReminder } from '../src/core/phone';
+import type { PhoneAccess, PhoneData, PhoneSource, PhoneSync, NewItem, PlanEvent, SyncEvent, SyncReminder } from '../src/core/phone';
+import { localDay } from '../src/core/goals';
 
 type Stored<T> = Omit<T, 'inHome' | 'repeats'> & { home: string; repeats?: boolean };
 
@@ -46,6 +47,13 @@ export class FakeApple implements PhoneSync {
     const id = `e${this.next++}`;
     this.events_.set(id, { ...item, id, home });
     this.writes.push(`create event ${item.title}`);
+    return id;
+  }
+  async createBlock(home: string, { marker, title, notes, start }: PlanEvent) {
+    const id = `p${this.next++}`;
+    const d = new Date(start);
+    this.events_.set(id, { id, home, marker, title, notes, start, day: localDay(d) });
+    this.writes.push(`create block ${title}`);
     return id;
   }
   async updateEvent(id: string, change: Partial<SyncEvent>) {

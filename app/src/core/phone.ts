@@ -41,6 +41,9 @@ export interface PhoneReminder {
 const MARK = 'os://';
 export const goalMarker = (uid: string) => `${MARK}goal/${uid}`;
 export const deliverableMarker = (uid: string) => `${MARK}deliverable/${uid}`;
+/** A block of planned time. It's never a goal: sync only takes on items without a marker. */
+export const planMarker = (day: string) => `${MARK}plan/${day}`;
+export const isPlan = (item: { marker: string | null }) => Boolean(item.marker?.startsWith(`${MARK}plan/`));
 /** True for an event or reminder OS added itself, on this phone or another. */
 export const addedByOs = (item: { url?: string | null }) => Boolean(item.url?.startsWith(MARK));
 
@@ -75,6 +78,17 @@ export interface SyncEvent extends SyncItem {
   notes: string;
   /** The local day it starts on, YYYY-MM-DD. */
   day: string;
+  /** When it starts, as an ISO time. */
+  start?: string;
+}
+
+/** Planned time, as a new event in OS's calendar. Times are ISO. */
+export interface PlanEvent {
+  marker: string;
+  title: string;
+  notes: string;
+  start: string;
+  end: string;
 }
 
 export interface SyncReminder extends SyncItem {
@@ -94,6 +108,8 @@ export interface PhoneSync {
   events(homeId: string, ids: string[]): Promise<SyncEvent[]>;
   reminders(homeId: string, ids: string[]): Promise<SyncReminder[]>;
   createEvent(homeId: string, item: NewItem<SyncEvent>): Promise<string>;
+  /** An event with a time, rather than a whole day. */
+  createBlock(homeId: string, item: PlanEvent): Promise<string>;
   /** A new day keeps the event's time and length. */
   updateEvent(id: string, change: Partial<Pick<SyncEvent, 'title' | 'notes' | 'day' | 'marker'>>): Promise<void>;
   createReminder(homeId: string, item: NewItem<SyncReminder>): Promise<string>;

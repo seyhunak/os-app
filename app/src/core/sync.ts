@@ -11,7 +11,8 @@
 import { promise } from './commit';
 import type { AppleLink, LinkKind, Store } from './db';
 import { dueDay, localDay, MAX_OPEN, TEXT_LIMIT, type Deliverable, type Goal } from './goals';
-import { deliverableMarker, goalMarker, type PhoneData, type PhoneSource, type PhoneSync, type SyncEvent, type SyncReminder } from './phone';
+import type { Block } from './plan';
+import { deliverableMarker, goalMarker, isPlan, planMarker, type PhoneData, type PhoneSource, type PhoneSync, type SyncEvent, type SyncReminder } from './phone';
 
 type EventBase = Pick<SyncEvent, 'title' | 'notes' | 'day'>;
 type ReminderBase = Pick<SyncReminder, 'title' | 'due' | 'done'>;
@@ -121,6 +122,27 @@ export class AppleSync {
    */
   removeAll(forGood = false): Promise<boolean> {
     const done = this.lock.then(() => this.clear(forGood));
+    this.lock = done.catch(() => undefined);
+    return done;
+  }
+
+  /**
+   * Puts planned time in OS's own calendar, whether or not goals are synced. It takes the place of
+   * what was planned for that day and hasn't started. False when there's no calendar to put it in.
+   */
+  plan(day: string, blocks: Block[]): Promise<boolean> {
+    const done = this.lock.then(async () => {
+      const sync = this.deps.phone?.sync;
+      const home = sync && await this.home(sync, 'calendar');
+      if (!home) return false;
+      const marker = planMarker(day);
+      const now = this.deps.now().toISOString();
+      const before = (await sync.events(home.id, [])).filter((e) => e.inHome && !e.repeats && e.marker === marker && (e.start ?? '') >= now);
+      // The new ones first, so a failure halfway never leaves the day empty.
+      for (const b of blocks) await sync.createBlock(home.id, { marker, title: b.title, notes: b.notes, start: b.start.toISOString(), end: b.end.toISOString() });
+      for (const e of before) await sync.remove('calendar', e.id);
+      return true;
+    });
     this.lock = done.catch(() => undefined);
     return done;
   }
@@ -561,7 +583,7 @@ export class AppleSync {
       try {
         if ((await phone!.access(source)) !== 'granted') throw new Error('no access');
         const ids = this.ids(source, rows);
-        const items: Array<{ id: string; marker: string | null }> = source === 'calendar' ? await sync.events(saved, ids) : await sync.reminders(saved, ids);
+        const items: Array<{ id: string; marker: string | null; inHome: boolean }> = source === 'calendar' ? await sync.events(saved, ids) : await sync.reminders(saved, ids);
         await this.removals(sync, source, items);
         for (const { marker, link, theirs } of links) {
           const item = find(items, link?.appleId ?? null, marker);
@@ -569,6 +591,7 @@ export class AppleSync {
           if (!theirs) await sync.remove(source, item.id);
           else if (forGood) await (source === 'calendar' ? sync.updateEvent(item.id, { marker: null }) : sync.updateReminder(item.id, { marker: null }));
         }
+        if (source === 'calendar') for (const item of items) if (item.inHome && isPlan(item)) await sync.remove(source, item.id);
         store.clearLinks(source);
       } catch {
         all = false;

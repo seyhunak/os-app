@@ -77,6 +77,25 @@ export class BriefService {
     return run;
   }
 
+  /**
+   * Reads the tools ahead of the day's first brief and keeps what they say, without writing one.
+   * A tool already read today isn't read again. What fails isn't kept, so the brief tries it itself.
+   * Returns how many tools have a copy from today.
+   */
+  prefetch(): Promise<number> {
+    const run = this.queue.then(async () => {
+      const { store } = this.deps;
+      const now = this.deps.now?.() ?? new Date();
+      const zone = store.getSetting('timezone') ?? 'UTC';
+      // What's on the phone is read fresh by every brief, so there's nothing to keep.
+      const slugs = selectedToolkits(store).filter((slug) => !toolkitBySlug(slug)?.phone);
+      const { sources } = await this.gather('morning', localDate(now, zone), now, zone, false, () => undefined, { slugs, keepFailures: false });
+      return sources.filter((s) => s.status === 'live' || s.status === 'cache').length;
+    });
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
   private todaysBrief(timezone?: string): Brief | null {
     const { store } = this.deps;
     // A phone's offline draft never read your tools, so it doesn't count as today's brief.
@@ -215,12 +234,11 @@ export class BriefService {
    * The skill's budget: one live pull per toolkit per day, evening and night briefs never pull, a 429 stops that toolkit for the day.
    * An afternoon brief reads like a morning one: today's cache if there is one, a pull if there isn't.
    */
-  private async gather(kind: Kind, date: string, now: Date, timeZone: string, refresh: boolean, progress: OnProgress) {
+  private async gather(kind: Kind, date: string, now: Date, timeZone: string, refresh: boolean, progress: OnProgress, { slugs = selectedToolkits(this.deps.store), keepFailures = true }: { slugs?: string[]; keepFailures?: boolean } = {}) {
     const { store } = this.deps;
     const gateway = this.deps.gateway();
     const facts: Record<string, unknown[]> = {};
     const sources: SourceReport[] = [];
-    const slugs = selectedToolkits(store);
     // Every brief reads one day: today, or tomorrow for a night brief.
     const day = briefDay(now, timeZone, kind);
     if (!slugs.length) progress({ key: 'tools', text: 'No tools selected, so there is nothing to scan', state: 'skip' });
@@ -332,7 +350,7 @@ export class BriefService {
           facts[slug] = kept(cached.items);
           report('cache', facts[slug].length, `Refetch failed: ${detail}`);
         } else {
-          store.savePull(date, slug, { status: 'failed', items: [], detail }, now);
+          if (keepFailures) store.savePull(date, slug, { status: 'failed', items: [], detail }, now);
           report('error', 0, detail);
         }
       } else {

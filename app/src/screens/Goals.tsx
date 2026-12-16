@@ -58,7 +58,7 @@ export function GoalsScreen({ api }: { api: Api }) {
   };
 
   if (!view) return error ? <Screen><ErrorNote message={error} /></Screen> : <Loading label="Loading your goals…" />;
-  const { open, delivered, earlier, canAdd } = view;
+  const { open, delivered, earlier, canAdd, live } = view;
   const form = canAdd && (adding || !open.length);
 
   return (
@@ -69,7 +69,7 @@ export function GoalsScreen({ api }: { api: Api }) {
       </View>
       <ErrorNote message={error} />
 
-      {open.map((g) => <GoalCard key={g.id} api={api} goal={g} reload={reload} />)}
+      {open.map((g) => <GoalCard key={g.id} api={api} goal={g} live={live === g.id} reload={reload} />)}
 
       {form ? (
         <Card>
