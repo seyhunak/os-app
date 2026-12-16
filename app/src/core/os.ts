@@ -1,17 +1,16 @@
 import { BriefService, selectedToolkits } from './briefs';
 import { TOOLKITS, toolkitBySlug } from './collectors';
 import type { ComposioGateway, ConnectedAccount } from './composio';
-import type { PhoneAccess, PhoneData } from './phone';
-import { createComposer, DEFAULT_ENERGY_PEAK, isEnergyPeak, type EnergyPeak, type AiConfig, type Composer, type LocalModel, type OnProgress } from './compose';
+import type { PhoneAccess, PhoneData, PhoneSource } from './phone';
+import { createComposer, type AiConfig, type Composer, type LocalModel, type OnProgress } from './compose';
 import { LOCAL_MODEL } from './models';
 import type { Brief, Kind, Schedule, Store } from './db';
 import { redact } from './redact';
 import { DEFAULT_PHONON_VOICE, isPhononVoice, type PhononVoice } from './voice';
 import { dueSchedule, nextRun } from './schedule';
 import { suggestCommitment, WHAT_LIMIT, WHO_LIMIT } from './commit';
-import {
-  addDays, cleanGoals, GOAL_LIMIT, goalReminders, localDay, MAX_GOALS, MAX_SAVED, savedFromOldGoals, weekStartOf, type Goal, type GoalReminder,
-} from './big3';
+import { goalReminders, isDay, localDay, MAX_DELIVERABLES, MAX_OPEN, MAX_SAVED, savedFromOldGoals, TEXT_LIMIT, type Goal, type GoalReminder } from './goals';
+import { AppleSync } from './sync';
 
 export interface OsDeps {
   store: Store;
@@ -83,9 +82,9 @@ export function createOs(deps: OsDeps) {
     const model = deps.localModel?.() ?? null;
     return model ? { model } : null;
   };
-  // OpenRouter is gone: forget the key and what it left behind.
+  // OpenRouter and the energy setting are gone: forget the key and what they left behind.
   if (store.getSecret('openrouter')) store.deleteSecret('openrouter');
-  for (const key of ['ai_last_route', 'speech_voice', 'voice_language', 'whisper_model', 'ai_model_openrouter', 'free_models', 'openrouter_free_models', 'recommended_models']) store.deleteSetting(key);
+  for (const key of ['energy_peak', 'ai_last_route', 'speech_voice', 'voice_language', 'whisper_model', 'ai_model_openrouter', 'free_models', 'openrouter_free_models', 'recommended_models']) store.deleteSetting(key);
   const gateway = () => {
     const key = composioKey();
     return key ? deps.createGateway(key) : null;
@@ -105,7 +104,7 @@ export function createOs(deps: OsDeps) {
   const forgetAccounts = () => store.deleteSetting('accounts_cache');
   const savedGoals = (): string[] => JSON.parse(store.getSetting('saved_goals') ?? '[]') as string[];
   /**
-   * Goals from before the Big 3, the OKRs Settings kept, notes pasted at onboarding and wishes
+   * Goals from before the Goals tab, the OKRs Settings kept, notes pasted at onboarding and wishes
    * saved for WOOP, become saved goals once, offered as one-tap picks.
    */
   const moveOldGoals = () => {
@@ -124,6 +123,7 @@ export function createOs(deps: OsDeps) {
     });
   };
   moveOldGoals();
+  store.moveWeeklyGoals(now());
   const lastFour = (key: string | null) => (key ? key.slice(-4) : null);
 
   const briefs = new BriefService({
@@ -131,6 +131,7 @@ export function createOs(deps: OsDeps) {
     gateway,
     accounts,
     phone: deps.phone,
+    syncGoals: () => apple.run(),
     warm: () => deps.localModel?.()?.warm?.() ?? null,
     composer: () => {
       const config = aiConfig();
@@ -144,16 +145,52 @@ export function createOs(deps: OsDeps) {
     return { phononVoice: isPhononVoice(phonon) ? phonon : DEFAULT_PHONON_VOICE };
   };
 
-  const energyPeak = (): EnergyPeak => {
-    const saved = store.getSetting('energy_peak');
-    return isEnergyPeak(saved) ? saved : DEFAULT_ENERGY_PEAK;
+  const remindersChanged = () => deps.onGoalsChanged?.(goalReminders(store.openGoals(), now()));
+  const apple = new AppleSync({ store, phone: deps.phone, now, onChanged: remindersChanged });
+  /** Sets the phone's reminders again, and takes the change to Apple's apps in the background. */
+  const goalsChanged = () => {
+    remindersChanged();
+    void apple.run();
   };
-  const thisWeek = () => weekStartOf(now());
-  const goalsChanged = () => deps.onGoalsChanged?.(goalReminders(store.listGoals(thisWeek()), now(), store.hasAnyGoals()));
-  /** Last week's goals that weren't done and aren't on this week's list yet. */
-  const carryable = (current: Goal[]) => {
-    const taken = new Set(current.map((g) => g.text.toLowerCase()));
-    return store.listGoals(addDays(thisWeek(), -7)).filter((g) => !g.doneAt && !taken.has(g.text.toLowerCase()));
+  const PHONE_SOURCES: PhoneSource[] = ['calendar', 'reminders'];
+  const appleState = async () => {
+    const { phone } = deps;
+    const supported = Boolean(phone?.sync && PHONE_SOURCES.every((s) => phone.supports(s)));
+    const access = async (s: PhoneSource): Promise<PhoneAccess> => (supported ? phone!.access(s).catch((): PhoneAccess => 'undetermined') : 'denied');
+    return {
+      /** iPhone only. */
+      supported,
+      on: apple.on,
+      access: { calendar: await access('calendar'), reminders: await access('reminders') },
+      problems: apple.problems(),
+    };
+  };
+  const tidy = (text: string) => text.replace(/\s+/g, ' ').trim();
+  const goalOr = (id: number): Goal => {
+    const goal = store.getGoal(id);
+    if (!goal) throw new OsError('Goal not found');
+    return goal;
+  };
+  const deliverableOr = (id: number) => {
+    const d = store.getDeliverable(id);
+    if (!d) throw new OsError('Deliverable not found');
+    return d;
+  };
+  const needRoom = () => {
+    if (store.openGoals().length >= MAX_OPEN) throw new OsError(`Keep it to ${MAX_OPEN} open goals. Deliver or delete one first.`);
+  };
+  const checkDeliverable = (goal: Goal, text: string, due: string | null | undefined) => {
+    const value = tidy(text);
+    if (!value) throw new OsError('Write what you must deliver');
+    if (value.length > TEXT_LIMIT) throw new OsError(`Keep it under ${TEXT_LIMIT} characters`);
+    if (due && !isDay(due)) throw new OsError('Pick a day');
+    // On the deadline is the same as having no day of its own, so it follows when the deadline moves.
+    return { text: value, due: due && due !== goal.commitment?.by ? due : null };
+  };
+  /** The goal as it stands after a change, once the phone has been told. */
+  const changed = (id: number): Goal => {
+    goalsChanged();
+    return goalOr(id);
   };
 
   const schedulesChanged = () => deps.onSchedulesChanged?.(store.listSchedules());
@@ -167,7 +204,6 @@ export function createOs(deps: OsDeps) {
         /** The model on this phone, and whether it's downloaded. */
         model: { id: LOCAL_MODEL.id, name: LOCAL_MODEL.name, bytes: LOCAL_MODEL.bytes, installed: aiConfig() !== null },
         timezone: store.getSetting('timezone'),
-        energyPeak: energyPeak(),
         voice: voice(),
         selectedToolkits: selectedToolkits(store),
         hasBriefs: store.latestBrief() !== null,
@@ -256,7 +292,7 @@ export function createOs(deps: OsDeps) {
       }
     },
 
-    /** Goals saved from before, offered as one-tap picks when you set your Big 3. */
+    /** Goals saved from before, offered as one-tap picks for who you want to become. */
     async savedGoals() {
       return { saved: savedGoals() };
     },
@@ -265,12 +301,6 @@ export function createOs(deps: OsDeps) {
       if (list[index] === undefined) throw new OsError('Saved goal not found');
       store.setSetting('saved_goals', JSON.stringify(list.filter((_, i) => i !== index)));
       return { saved: savedGoals() };
-    },
-
-    async saveEnergyPeak(peak: EnergyPeak) {
-      if (!isEnergyPeak(peak)) throw new OsError('Unknown energy peak');
-      store.setSetting('energy_peak', peak);
-      return { energyPeak: peak };
     },
 
     async saveVoice(change: Partial<VoiceSettings>) {
@@ -350,97 +380,142 @@ export function createOs(deps: OsDeps) {
       }
     },
 
-    /** This week's Big 3, last week's unfinished goals you can carry over, and the weeks before. */
     async goals() {
-      const week = thisWeek();
-      const current = store.listGoals(week);
-      const past = new Map<string, Goal[]>();
-      for (const g of store.listPastGoals(week)) past.set(g.weekStart, [...(past.get(g.weekStart) ?? []), g]);
-      return {
-        weekStart: week,
-        today: localDay(now()),
-        goals: current,
-        carryOver: carryable(current),
-        past: [...past].map(([weekStart, goals]) => ({ weekStart, goals })),
-      };
-    },
-    /** Sets this week's Big 3, in order. A goal kept from before stays done if it was. */
-    async saveGoals(texts: string[]) {
-      const goals = cleanGoals(texts);
-      if (!goals.length) throw new OsError('Write at least one goal');
-      if (goals.length > MAX_GOALS) throw new OsError(`Keep it to ${MAX_GOALS} goals`);
-      if (goals.some((g) => g.length > GOAL_LIMIT)) throw new OsError(`Keep each goal under ${GOAL_LIMIT} characters`);
-      const saved = store.setGoals(thisWeek(), goals, now());
-      goalsChanged();
-      return { goals: saved };
-    },
-    /** Ticks a goal off, or opens it again. */
-    async setGoalDone(id: number, done: boolean) {
-      if (!store.setGoalDone(id, done, now())) throw new OsError('Goal not found');
-      goalsChanged();
-      return store.getGoal(id)!;
-    },
-    /** Adds last week's unfinished goals to this week, up to three in all. */
-    async carryOver() {
-      const current = store.listGoals(thisWeek());
-      const moving = carryable(current);
-      const texts = [...current.map((g) => g.text), ...moving.map((g) => g.text)].slice(0, MAX_GOALS);
-      // A commitment still ahead comes along; one whose day has passed stays with last week.
-      const today = localDay(now());
-      const carried = new Map(moving.filter((g) => g.commitment && g.commitment.by >= today).map((g) => [g.text.toLowerCase(), g.commitment!]));
-      const saved = store.setGoals(thisWeek(), texts, now(), carried);
-      goalsChanged();
-      return { goals: saved };
-    },
-    /** A commitment that would make this goal necessary, and the message to send, before the user names who. */
-    async suggestCommitment(id: number) {
-      const goal = store.getGoal(id);
-      if (!goal) throw new OsError('Goal not found');
-      return suggestCommitment(goal.text, now());
+      const open = store.openGoals();
+      return { today: localDay(now()), open, delivered: store.deliveredGoals(), earlier: store.earlierGoals(), canAdd: open.length < MAX_OPEN };
     },
     /**
-     * Sets who expects something from a goal, what, and by when. A changed commitment is a new
-     * draft until the user says they sent it; an unchanged one keeps being sent.
+     * Saves a goal with the circumstance that makes it necessary. A changed promise is a new draft
+     * until the user says they sent it; an unchanged one keeps being sent.
      */
-    async setCommitment(id: number, input: { who: string; what: string; by: string }) {
-      const goal = store.getGoal(id);
-      if (!goal) throw new OsError('Goal not found');
-      const who = input.who.replace(/\s+/g, ' ').trim();
-      const what = input.what.replace(/\s+/g, ' ').trim();
+    async saveGoal(input: { id?: number; text: string; who: string; what: string; by: string }) {
+      const before = input.id === undefined ? null : goalOr(input.id);
+      const text = tidy(input.text);
+      const who = tidy(input.who);
+      const what = tidy(input.what);
+      if (!text) throw new OsError('Say who you want to become');
       if (!who) throw new OsError('Say who is expecting it');
       if (!what) throw new OsError('Say what they will get');
+      if (text.length > TEXT_LIMIT) throw new OsError(`Keep who you want to become under ${TEXT_LIMIT} characters`);
       if (who.length > WHO_LIMIT) throw new OsError(`Keep who under ${WHO_LIMIT} characters`);
       if (what.length > WHAT_LIMIT) throw new OsError(`Keep what under ${WHAT_LIMIT} characters`);
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(input.by)) throw new OsError('Pick a day');
-      if (input.by < localDay(now())) throw new OsError('Pick today or a day ahead');
-      const before = goal.commitment;
-      const same = before && before.who === who && before.what === what && before.by === input.by;
-      store.setCommitment(id, { who, what, by: input.by, sentAt: same ? before.sentAt : null });
-      goalsChanged();
-      return store.getGoal(id)!;
+      if (!isDay(input.by)) throw new OsError('Pick a day');
+      const c = before?.commitment;
+      if (input.by !== c?.by && input.by < localDay(now())) throw new OsError('Pick today or a day ahead');
+      const same = c && c.who === who && c.what === what && c.by === input.by;
+      const commitment = { who, what, by: input.by, sentAt: same ? c.sentAt : null };
+      if (!before) {
+        needRoom();
+        return changed(store.addGoal({ text, commitment }, now()).id);
+      }
+      store.updateGoal(before.id, { text, commitment, movedInCalendar: Boolean(same && before.movedInCalendar) });
+      return changed(before.id);
     },
-    /** Marks a goal's commitment sent, the moment it became real, or back to a draft. */
+    async deleteGoal(id: number) {
+      goalOr(id);
+      store.deleteGoal(id);
+      goalsChanged();
+      return { ok: true };
+    },
+    /** Finishes a goal once the person has what was promised, or opens it again. */
+    async setDelivered(id: number, delivered: boolean) {
+      const goal = goalOr(id);
+      if (!delivered && goal.deliveredAt) needRoom();
+      store.setDelivered(id, delivered ? goal.deliveredAt ?? now().toISOString() : null);
+      return changed(id);
+    },
+    /** Opens an unfinished goal from weeks ago. */
+    async pickUpGoal(id: number) {
+      if (!goalOr(id).shelved) return goalOr(id);
+      needRoom();
+      store.setDelivered(id, null);
+      return changed(id);
+    },
+    async addDeliverable(goalId: number, text: string, due?: string | null) {
+      const goal = goalOr(goalId);
+      const d = checkDeliverable(goal, text, due);
+      if (goal.deliverables.filter((x) => !x.hidden).length >= MAX_DELIVERABLES) throw new OsError(`Keep it to ${MAX_DELIVERABLES} deliverables`);
+      store.addDeliverable(goalId, d.text, d.due);
+      return changed(goalId);
+    },
+    async updateDeliverable(id: number, input: { text: string; due: string | null }) {
+      const { goalId } = deliverableOr(id);
+      store.updateDeliverable(id, checkDeliverable(goalOr(goalId), input.text, input.due));
+      return changed(goalId);
+    },
+    async setDeliverableDone(id: number, done: boolean) {
+      const { goalId } = deliverableOr(id);
+      store.updateDeliverable(id, { doneAt: done ? now().toISOString() : null });
+      return changed(goalId);
+    },
+    async removeDeliverable(id: number) {
+      const { goalId } = deliverableOr(id);
+      store.deleteDeliverable(id);
+      return changed(goalId);
+    },
+    /** Brings back a deliverable whose reminder was removed in Apple Reminders, with a new reminder. */
+    async restoreDeliverable(id: number) {
+      const { goalId } = deliverableOr(id);
+      store.updateDeliverable(id, { hidden: false });
+      store.saveLink('reminders', id, { appleId: null, base: null });
+      return changed(goalId);
+    },
+    /** Adds a deadline to Apple Calendar again after its event was removed there. */
+    async putBackEvent(goalId: number) {
+      goalOr(goalId);
+      store.setEventRemoved(goalId, false);
+      store.saveLink('calendar', goalId, { appleId: null, base: null });
+      return changed(goalId);
+    },
+    /** A promise that would make this goal necessary, and a day, before the user names who. */
+    async suggestCommitment(text: string) {
+      return suggestCommitment(text, now());
+    },
+    /** Marks a promise sent, the moment it became real, or back to a draft. */
     async markCommitmentSent(id: number, sent: boolean) {
-      const goal = store.getGoal(id);
-      if (!goal?.commitment) throw new OsError('Commitment not found');
-      store.setCommitment(id, { ...goal.commitment, sentAt: sent ? now().toISOString() : null });
-      goalsChanged();
-      return store.getGoal(id)!;
+      const goal = goalOr(id);
+      if (!goal.commitment) throw new OsError('Commitment not found');
+      store.updateGoal(id, { ...goal, commitment: { ...goal.commitment, sentAt: sent ? now().toISOString() : null }, movedInCalendar: false });
+      return changed(id);
     },
-    async clearCommitment(id: number) {
-      if (!store.setCommitment(id, null)) throw new OsError('Goal not found');
-      goalsChanged();
-      return store.getGoal(id)!;
+    /** Whether deadlines and deliverables are kept in Apple Calendar and Reminders, and what's in the way. */
+    appleSync: () => appleState(),
+    /**
+     * Turns it on, asking the phone for access, or off. Turning it off leaves what OS added, unless
+     * `remove` asks for it to go.
+     */
+    async setAppleSync(on: boolean, remove = false) {
+      if (on) {
+        const { phone } = deps;
+        if (!phone?.sync) throw new OsError("Apple Calendar and Reminders aren't available on this phone");
+        const access: PhoneAccess[] = [];
+        // One at a time: iOS shows one question at once.
+        for (const source of PHONE_SOURCES) access.push(await phone.requestAccess(source).catch((): PhoneAccess => 'denied'));
+        if (access.includes('granted')) {
+          apple.turn(true);
+          await apple.run();
+        }
+        return appleState();
+      }
+      apple.turn(false);
+      if (remove && !await apple.removeAll()) apple.report(["Couldn't remove everything OS added. Delete the OS calendar and list in Apple's apps."]);
+      return appleState();
     },
-    /** Sets the goal reminders again, such as when the app opens, since they're one-off dates. */
-    syncGoalReminders: () => goalsChanged(),
+    /** Brings goals and Apple's apps together now. Never fails; `appleSync` says what went wrong. */
+    syncApple: () => apple.run(),
 
-    /** Erases keys, goals, updates, briefs and schedules from this phone, and its reminders. */
+    /** Sets the goal reminders again, such as when the app opens, since they're one-off dates. */
+    syncGoalReminders: () => remindersChanged(),
+
+    /** Erases keys, goals, updates, briefs and schedules from this phone, its reminders, and what OS added to Apple's apps. */
     async eraseEverything() {
+      // Off first, so no sync puts back what's being removed.
+      apple.turn(false);
+      const removed = await apple.removeAll();
       store.eraseAll();
       schedulesChanged();
       goalsChanged();
-      return { ok: true };
+      return { ok: true, leftInApple: !removed };
     },
 
     /** True when a schedule's time has passed today and its brief isn't written yet. */

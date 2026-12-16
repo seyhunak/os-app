@@ -1,9 +1,9 @@
 import { LOCAL_MODEL } from './models';
 import { briefDay, toolkitBySlug } from './collectors';
-import { goalsForBrief, weekStartOf } from './big3';
+import { goalsForBrief } from './goals';
 import { RateLimitError, type ComposioGateway, type ConnectedAccount } from './composio';
 import type { PhoneData } from './phone';
-import { compactNote, DEFAULT_ENERGY_PEAK, isEnergyPeak, describeComposeError, extractNote, extractSourceSummaries, renderSources, SOURCES_MARKER, STATUS_LABEL, type Composer, type OnProgress } from './compose';
+import { compactNote, describeComposeError, extractNote, extractSourceSummaries, renderSources, SOURCES_MARKER, STATUS_LABEL, type Composer, type OnProgress } from './compose';
 import { neverPulls, type Brief, type Kind, type SourceReport, type Store } from './db';
 import { redact, redactDeep } from './redact';
 import { UPDATE_CHARS, UPDATES_SENT } from './ledger';
@@ -18,6 +18,9 @@ export interface BriefDeps {
   composer(): Composer | null;
   /** This phone's calendars and reminders, or nothing where the phone can't give them. */
   phone?: PhoneData;
+  /** Brings goals up to date with Apple's apps. A brief goes on without it when it fails or is slow. */
+  syncGoals?(): Promise<void>;
+  syncTimeoutMs?: number;
   /** Starts loading the model, or returns null when there's none to load. */
   warm?(): Promise<void> | null;
   now?(): Date;
@@ -42,6 +45,8 @@ export function localDate(date: Date, timeZone: string): string {
 const FIRST_UPDATES_MS = 86_400_000;
 /** How long to wait before calling a failing tool again. Refetch skips the wait. */
 const FAILURE_RETRY_MS = 3_600_000;
+/** The longest a brief waits for Apple Calendar and Reminders to bring goals up to date. */
+const SYNC_TIMEOUT_MS = 10_000;
 
 type ProgressStateOf = Parameters<OnProgress>[0]['state'];
 
@@ -82,6 +87,18 @@ export class BriefService {
     return localDate(new Date(latest.createdAt), zone) === localDate(now, zone) ? latest : null;
   }
 
+  private async syncGoals(): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const slow = new Promise<void>((resolve) => { timer = setTimeout(resolve, this.deps.syncTimeoutMs ?? SYNC_TIMEOUT_MS); });
+    try {
+      await Promise.race([this.deps.syncGoals?.(), slow]);
+    } catch {
+      // The goals as they were are still right to rank against.
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   private async run({ kind, trigger, timezone, refresh, onProgress }: GenerateOptions): Promise<Brief> {
     const { store } = this.deps;
     const progress: OnProgress = (step) => {
@@ -113,14 +130,15 @@ export class BriefService {
     }
 
     progress({ key: 'goals', text: 'Reading your goals and recent updates', state: 'running' });
-    // This week's Big 3 are the goals every brief ranks against.
-    const goals = goalsForBrief(store.listGoals(weekStartOf(now)), now);
+    await this.syncGoals();
+    const open = store.openGoals();
+    const goals = goalsForBrief(open, now);
     // A digest never read the updates, so the window starts at the last brief an AI wrote.
     const lastRanked = store.listBriefs(30).find((b) => b.generator === 'ai');
     const updates = store.listLedger(UPDATES_SENT, lastRanked?.createdAt ?? new Date(now.getTime() - FIRST_UPDATES_MS).toISOString()).reverse();
     progress({
       key: 'goals',
-      text: goals ? `Read this week's Big 3 and ${plural(updates.length, 'update')} ${lastRanked ? 'logged since your last brief' : 'from the last day'}` : "No Big 3 this week, so nothing can be ranked against it. Set them in the Goals tab",
+      text: goals ? `Read ${plural(open.length, 'goal')} and ${plural(updates.length, 'update')} ${lastRanked ? 'logged since your last brief' : 'from the last day'}` : 'No goals yet, so nothing can be ranked against them. Add one in the Goals tab',
       state: goals ? 'done' : 'warn',
     });
     const previousNote = compactNote(extractNote(store.latestBrief()?.markdown));
@@ -139,7 +157,6 @@ export class BriefService {
       time: new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now),
       weekday: new Intl.DateTimeFormat('en-GB', { timeZone: zone, weekday: 'long' }).format(now),
       timezone: zone,
-      energyPeak: ((peak) => (isEnergyPeak(peak) ? peak : DEFAULT_ENERGY_PEAK))(store.getSetting('energy_peak')),
       goals,
       previousNote,
       updates: updates.map((entry) => ({

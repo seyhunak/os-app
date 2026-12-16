@@ -10,7 +10,7 @@ import { Store, type Schedule, type Secrets, type Sql } from './core/db';
 import { isOldKey, migrateOldCopy } from './core/migrate';
 import { createOs, type Os } from './core/os';
 import { reminders } from './core/schedule';
-import type { GoalReminder } from './core/big3';
+import type { GoalReminder } from './core/goals';
 
 const KIND_TITLE: Record<Schedule['kind'], string> = { morning: 'Morning brief', afternoon: 'Afternoon brief', evening: 'Evening brief', night: 'Night brief' };
 const OLD_AI_KEY = 'os.offlineOpenRouterKey';
@@ -70,8 +70,15 @@ async function cancelWhere(match: (isGoal: boolean) => boolean): Promise<void> {
   }
 }
 
-/** Sets the goal reminders: Friday's open goals and Monday's nudge. One-off dates, set again whenever the app opens. */
-export async function setGoalReminders(list: GoalReminder[]): Promise<void> {
+/** Sets the goal reminders: the evening before a deadline, and mornings while a draft is unsent. One-off dates, set again whenever the app opens. */
+export function setGoalReminders(list: GoalReminder[]): Promise<void> {
+  // One at a time, so an older list can't be scheduled after a newer one cleared it.
+  settingGoals = settingGoals.then(() => scheduleGoals(list));
+  return settingGoals;
+}
+let settingGoals: Promise<void> = Promise.resolve();
+
+async function scheduleGoals(list: GoalReminder[]): Promise<void> {
   try {
     await cancelWhere((goal) => goal);
     if (!list.length) return;

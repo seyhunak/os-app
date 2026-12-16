@@ -11,7 +11,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 
 afterEach(() => mock.restoreAll());
 
-describe('goals from before the Big 3', () => {
+describe('goals from before the Goals tab', () => {
   const osWith = (settings: Record<string, string>) => {
     const store = memoryStore();
     for (const [k, v] of Object.entries(settings)) store.setSetting(k, v);
@@ -51,12 +51,12 @@ describe('brief progress', () => {
   it('reports each step in plain words, ending with the brief ready', async () => {
     const store = memoryStore();
     const os = createOs({ store, createGateway: () => ({}) as ComposioGateway, now: () => NOW, localModel: () => stubModel(), createComposer: () => async (_input, progress) => { progress?.({ key: 'model', text: 'Asking m', state: 'done' }); return '# Good morning'; } });
-    await os.saveGoals(['Ship the beta']);
+    await os.saveGoal({ text: 'Ship the beta', who: 'Ana', what: 'show you a demo', by: '2026-11-20' });
     await os.selectToolkits(['hackernews', 'gmail']);
     const steps: ProgressStep[] = [];
     await os.generateBrief('evening', false, (s) => steps.push(s));
     const last = new Map(steps.map((s) => [s.key, s]));
-    assert.match(last.get('goals')!.text, /Read this week's Big 3 and 0 updates/);
+    assert.match(last.get('goals')!.text, /Read 1 goal and 0 updates/);
     assert.match(last.get('tool:gmail')!.text, /evening briefs don't pull/);
     assert.equal(last.get('model')!.state, 'done');
     assert.deepEqual(steps.at(-1), { key: 'finish', text: 'Brief ready', state: 'done' });
@@ -65,15 +65,7 @@ describe('brief progress', () => {
 
 });
 
-describe('focus', () => {
-  it('asks for real work in Focus, never inbox chores', async () => {
-    const model = stubModel();
-    await createComposer({ model })({ kind: 'morning', date: 'd', timezone: 'UTC', goals: '', previousNote: null, updates: [], sources: [], facts: {} });
-    const system = model.prompts[0]!;
-    assert.ok(system.includes('Never triage'));
-    assert.ok(system.includes('Never put an [UNALIGNED] item in Focus'));
-  });
-
+describe('focus in older briefs', () => {
   it('drops triage and unaligned items the model puts in Focus anyway', () => {
     const parsed = parseBrief([
       '# Good morning', '### Focus',

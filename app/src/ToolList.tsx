@@ -9,7 +9,7 @@ const POLL_MS = 4000;
 const POLL_LIMIT_MS = 180_000;
 
 /** Choose tools and connect them through Composio, or allow the ones on this phone. Selection saves as you tap. */
-export function ToolList({ api, onChange }: { api: Api; onChange?(toolkits: Toolkit[]): void }) {
+export function ToolList({ api, onChange, onSaved }: { api: Api; onChange?(toolkits: Toolkit[]): void; onSaved?(): void }) {
   const c = useColors();
   const [toolkits, setToolkits] = useState<Toolkit[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -66,6 +66,7 @@ export function ToolList({ api, onChange }: { api: Api; onChange?(toolkits: Tool
     onChangeRef.current?.(next);
     try {
       await api.selectToolkits(next.filter((t) => t.selected).map((t) => t.slug));
+      onSaved?.();
       // Choosing a tool that isn't connected goes straight to its sign-in, or for one on the phone, its permission prompt.
       if (chosen.selected && !chosen.noAuth && chosen.accounts === 0 && (chosen.onPhone || !needsAuth)) void connect(chosen);
     } catch (e) {

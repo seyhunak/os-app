@@ -1,5 +1,5 @@
 import { RateLimitError, type ComposioGateway, type ConnectedAccount } from './composio';
-import type { PhoneData, PhoneSource } from './phone';
+import { addedByOs, type PhoneData, type PhoneSource } from './phone';
 
 /** How Settings groups the tools. Listed A to Z there, as are the tools inside each. Apple holds the tools read on the iPhone itself. */
 export type Category = 'Apple' | 'Calendar' | 'Chat' | 'Code' | 'CRM' | 'Email' | 'Files and docs' | 'News' | 'Tasks';
@@ -746,7 +746,8 @@ export const PHONE_TOOLKITS: PhoneToolkit[] = [
     phone: 'calendar',
     async collect(phone, now, timeZone) {
       const { from, to } = calendarRange(now, timeZone);
-      const events = await phone.events(from, to);
+      // What OS added itself reaches the brief as goals, not as something from your calendar.
+      const events = (await phone.events(from, to)).filter((e) => !addedByOs(e));
       return [...events]
         .sort((a, b) => (Date.parse(a.start) || 0) - (Date.parse(b.start) || 0))
         .slice(0, PHONE_EVENTS_KEPT)
@@ -775,7 +776,7 @@ export const PHONE_TOOLKITS: PhoneToolkit[] = [
       // Only reminders due by the end of tomorrow can be due on a brief's day.
       const last = startOfDay(now, timeZone, 2).getTime();
       return reminders
-        .filter((r) => clip(r.title) && time(r.due) < last)
+        .filter((r) => !addedByOs(r) && clip(r.title) && time(r.due) < last)
         .sort((a, b) => time(a.due) - time(b.due))
         .slice(0, PHONE_REMINDERS_KEPT)
         .map((r) => {

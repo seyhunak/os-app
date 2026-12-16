@@ -84,7 +84,7 @@ export function FirstBriefScreen({ api, status, onDone }: { api: Api; status: St
     <Screen>
       <BriefProgress visible={watching} title="writing your first brief" steps={progress.steps} error={null} onClose={() => setWatching(false)} />
       <Title step="Step 3 of 3">Your first brief</Title>
-      <Body muted>After this, set this week's Big 3 in the Goals tab: up to three things you want done by Sunday. Every brief ranks against them.</Body>
+      <Body muted>After this, add a goal in the Goals tab: who you want to become, and who is expecting something from you by a day. Every brief ranks against it.</Body>
       {modelReady ? null : <ModelDownload onChanged={onModelChanged} />}
       <ErrorNote message={error} />
       <Button label={busy ? 'Reading your tools and writing…' : hour < 16 ? 'Write my morning brief' : 'Write my brief'} busy={busy} disabled={!modelReady} onPress={() => void generate()} />

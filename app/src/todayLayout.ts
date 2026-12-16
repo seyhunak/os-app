@@ -1,117 +1,83 @@
 /**
- * What the Today page shows, worked out apart from how it's drawn: who is expecting what, how the
- * Big 3 stand, signal against noise per tool, and the day plan's 07:00–23:00 window.
+ * What the Today page shows, worked out apart from how it's drawn: signal against noise for the
+ * tools selected now, all together or one at a time.
  */
 
-import type { Goal as WeekGoal } from './core/big3';
-import { daysLeft, type Commitment } from './core/commit';
-import type { Goal as GoalHealth, GoalStatus, NoiseItem, PlanBlock, Priority } from './parseBrief';
+import type { Source } from './api';
+import { TOOLKITS } from './core/collectors';
+import type { NoiseItem, ParsedBrief, Priority } from './parseBrief';
 
-export const DAY_START = '07:00';
-export const DAY_END = '23:00';
-
-const toMinutes = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
-
-/**
- * The day plan from 07:00 to 23:00: blocks starting outside it are left out, and one running past
- * 23:00, or to midnight, ends at 23:00.
- */
-export function dayWindow(blocks: PlanBlock[]): PlanBlock[] {
-  const start = toMinutes(DAY_START);
-  const end = toMinutes(DAY_END);
-  return blocks
-    .filter((b) => {
-      const at = toMinutes(b.start);
-      return at >= start && at < end;
-    })
-    .map((b) => (b.end && (toMinutes(b.end) > end || toMinutes(b.end) <= toMinutes(b.start)) ? { ...b, end: DAY_END } : b));
+export interface ToolRow {
+  slug: string;
+  name: string;
+  signals: number;
+  noise: number;
+  /** Why it wasn't read, or null when it was. */
+  problem: string | null;
+  /** A sentence or two about what it added up to. */
+  summary: string | null;
 }
 
-// ——— Commitments ——————————————————————————————————————————————————————
-
-export interface Expecting {
-  goal: string;
-  commitment: Commitment;
-  /** Days to go: 0 on the day, negative once it has passed. */
-  days: number;
-}
-
-export interface CommitmentStrip {
-  /** Sent, so someone is waiting: soonest first. */
-  made: Expecting[];
-  /** Written but not sent yet: soonest first. */
-  drafted: Expecting[];
-  /** Open goals no one is expecting yet. */
-  none: string[];
-}
-
-/** This week's open goals by who is expecting them. Null when there's nothing to show. */
-export function commitmentStrip(goals: WeekGoal[], now: Date): CommitmentStrip | null {
-  const open = goals.filter((g) => !g.doneAt);
-  if (!open.length) return null;
-  const withC = open
-    .filter((g) => g.commitment)
-    .map((g) => ({ goal: g.text, commitment: g.commitment!, days: daysLeft(g.commitment!.by, now) }))
-    .sort((a, b) => a.days - b.days);
-  return {
-    made: withC.filter((e) => e.commitment.sentAt),
-    drafted: withC.filter((e) => !e.commitment.sentAt),
-    none: open.filter((g) => !g.commitment).map((g) => g.text),
-  };
-}
-
-// ——— The Big 3 ————————————————————————————————————————————————————————
-
-export interface BigThreeRow {
-  text: string;
-  done: boolean;
-  /** The brief's read on it, when the brief named it. */
-  status: GoalStatus;
-  evidence: string | null;
-  action: string | null;
+export interface SignalNoise {
+  /** The selected tools this brief covered, in the order they were read. */
+  tools: ToolRow[];
+  signals: Priority[];
+  noise: NoiseItem[];
+  /** Counts for All, whichever tool is shown. */
+  total: { signals: number; noise: number };
 }
 
 const words = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+// A slipping model may write the tool as <Gmail> or [gmail]: it's still Gmail.
+const SLUGS = new Map(TOOLKITS.map((t) => [words(t.name), t.slug]));
+const NAMES = new Map(TOOLKITS.map((t) => [t.slug, t.name]));
+
+const PROBLEM: Record<string, string> = {
+  rate_limited: 'rate limited',
+  error: "couldn't be read",
+  not_connected: 'not connected',
+  no_cache: 'not read',
+};
+
+/** The first few of an older brief's items, which it kept instead of a summary. */
+const OLD_ITEMS_SHOWN = 5;
+
+const summaryOf = (s: Source): string | null => {
+  if (s.summary !== undefined) return s.summary || null;
+  const items = (s.contents ?? []).slice(0, OLD_ITEMS_SHOWN);
+  const more = s.items - items.length;
+  return items.length ? `${items.join('; ')}${more > 0 ? `; and ${more} more` : ''}` : null;
+};
 
 /**
- * This week's goals, ticked or not, each with what the brief's Goal Progress said about it. The
- * model names a goal by its wording, but may shorten it, so a match is either one containing the other.
+ * Splits a brief into signal and noise for the tools selected now. A tool deselected since the
+ * brief was written is left out with everything it brought, and an item whose tool isn't one OS
+ * knows shows only with all of them. `only` narrows it to one tool.
  */
-export function bigThree(goals: WeekGoal[], health: GoalHealth[]): BigThreeRow[] {
-  if (!goals.length) return health.map((h) => ({ text: h.goal, done: false, status: h.status, evidence: h.evidence, action: h.action }));
-  return goals.map((g) => {
-    const mine = words(g.text);
-    const h = health.find((x) => {
-      const theirs = words(x.goal);
-      return theirs && (theirs === mine || mine.includes(theirs) || theirs.includes(mine));
-    });
-    return { text: g.text, done: g.doneAt !== null, status: h?.status ?? null, evidence: h?.evidence ?? null, action: h?.action ?? null };
+export function signalNoise(parsed: Pick<ParsedBrief, 'priorities' | 'noise'>, sources: Source[], selected: string[], only: string | null): SignalNoise {
+  const tools = new Map<string, ToolRow>();
+  for (const s of sources) {
+    if (!selected.includes(s.toolkit)) continue;
+    tools.set(s.toolkit, { slug: s.toolkit, name: s.name, signals: 0, noise: 0, problem: PROBLEM[s.status] ? s.detail ? `${PROBLEM[s.status]}: ${s.detail}` : PROBLEM[s.status]! : null, summary: summaryOf(s) });
+  }
+  const slugOf = (source: string | null) => (source ? SLUGS.get(words(source)) ?? null : null);
+  const take = <T extends { source: string | null }>(items: T[], key: 'signals' | 'noise'): T[] => items.flatMap((item) => {
+    const slug = slugOf(item.source);
+    if (!slug) return [item];
+    if (!selected.includes(slug)) return [];
+    const name = NAMES.get(slug)!;
+    if (!tools.has(slug)) tools.set(slug, { slug, name, signals: 0, noise: 0, problem: null, summary: null });
+    tools.get(slug)![key] += 1;
+    return [{ ...item, source: name }];
   });
+  const signals = take(parsed.priorities, 'signals');
+  const noise = take(parsed.noise, 'noise');
+  const shown = <T extends { source: string | null }>(items: T[]) => (only ? items.filter((i) => slugOf(i.source) === only) : items);
+  return { tools: [...tools.values()], signals: shown(signals), noise: shown(noise), total: { signals: signals.length, noise: noise.length } };
 }
 
-// ——— Signal vs noise ——————————————————————————————————————————————————
+/** Sections the page doesn't show: what the model reasons from or hands on, and what older briefs had. */
+const OFF_SCREEN = /^#{1,6}\s*(?:\d+\.\s*)?(?:Grounding|Focus|Day Plan|Goal Progress|Note for Next Brief)\s*$[\s\S]*?(?=^#{1,6}\s|(?![\s\S]))/gim;
 
-export interface SourceSplit {
-  source: string;
-  signals: number;
-  noise: number;
-}
-
-/**
- * Signals and noise counted per tool, in the order the tools were read. Every tool read appears,
- * even with nothing in it; an item from a tool not on the list is added after them.
- */
-export function signalNoiseBySource(signals: Priority[], noise: NoiseItem[], tools: string[]): SourceSplit[] {
-  const out = new Map<string, SourceSplit>();
-  for (const t of tools) out.set(words(t), { source: t, signals: 0, noise: 0 });
-  const add = (source: string | null, key: 'signals' | 'noise') => {
-    // A slipping model may write the tool as <Gmail> or [gmail]: it's still Gmail.
-    const k = source ? words(source) : '';
-    if (!k || k === 'goals') return;
-    if (!out.has(k)) out.set(k, { source: source!.replace(/[<>[\]]/g, '').trim(), signals: 0, noise: 0 });
-    out.get(k)![key] += 1;
-  };
-  for (const s of signals) add(s.source, 'signals');
-  for (const n of noise) add(n.source, 'noise');
-  return [...out.values()];
-}
+/** The parts of a brief the page shows, which are the parts worth reading aloud. */
+export const onScreen = (markdown: string) => markdown.replace(OFF_SCREEN, '');
