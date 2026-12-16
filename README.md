@@ -13,7 +13,7 @@ OS reads your email, calendar and work tools through [Composio](https://composio
 
 **Fewer things. Better choices. More execution. Clear evidence.**
 
-Its **Goals** tab holds your [Weekly Big 3](#goals-weekly-big-3): up to three things you want done this week, ticked off as you finish them.
+Its **Goals** tab is built on [necessity](#goals-make-it-necessary): who you want to become, who expects something from you by a day, and what you must deliver by then. On an iPhone, deadlines and deliverables can live in Apple Calendar and Reminders too, in sync both ways.
 
 ## Architecture
 
@@ -22,7 +22,7 @@ Its **Goals** tab holds your [Weekly Big 3](#goals-weekly-big-3): up to three th
 ┌──────────────────────────────────────────┐
 │ Expo app (app/)                          │
 │ - Keychain / Keystore: your Composio key │      ┌──────────────────────────┐
-│ - SQLite: briefs, ledger, weekly goals,  │ ───▶ │ Composio: your tools,    │
+│ - SQLite: briefs, ledger, goals,         │ ───▶ │ Composio: your tools,    │
 │   schedules, 7-day pull cache            │ HTTPS│ read-only                │
 │ - local reminders: briefs and goals      │      ├──────────────────────────┤
 │ - brief rules, collectors, ranking       │ ───▶ │ One-time downloads:      │
@@ -33,7 +33,7 @@ Its **Goals** tab holds your [Weekly Big 3](#goals-weekly-big-3): up to three th
 ```
 
 - **Everything is on the phone.** The app holds your Composio key in the system keychain and keeps its data in SQLite on the device. Its core (`app/src/core/`) reads your tools, writes briefs and keeps the once-a-day budget.
-- **Apple Calendar and Reminders stay on the phone.** On an iPhone they're read through EventKit, with the phone's permission instead of a Composio account, and what they hold is never sent anywhere.
+- **Apple Calendar and Reminders are reached on the phone.** On an iPhone OS uses EventKit, with the phone's permission instead of a Composio account, and what it reads is never sent anywhere. If you turn on [Apple sync](#apple-calendar-and-reminders), OS also writes your goals there, and those apps keep them where they keep everything else, such as iCloud.
 - **The AI runs on the phone too.** Briefs are written by Qwen 3.5 4B, running on the phone's GPU. Nothing you read or write goes to an AI service. See [The AI model](#the-ai-model).
 - **One service, over HTTPS.** The phone calls Composio's REST API to read your tools. The only other connections are the one-time model downloads: Qwen from Ollama's registry, and the Phonon voice from GitHub.
 - **Schedules use reminders.** A phone can't run a job at an exact time, so at each scheduled time you get a notification, and the brief is written when you open it or the app. See [Schedules](#schedules).
@@ -42,89 +42,91 @@ Its **Goals** tab holds your [Weekly Big 3](#goals-weekly-big-3): up to three th
 
 1. **Authorize Composio.** The app opens Composio in your browser, and you paste your API key once. Composio has no sign-in that can hand a key to an app. It handles sign-in to your tools, so OS never sees those passwords.
 2. **Choose your tools.** 25 tools in 9 categories, from Apple Calendar, Gmail and Google Calendar to Jira, Salesforce and Hacker News (see [What gets read](#what-gets-read-and-where-it-goes)). Apple Calendar and Apple Reminders are read on the iPhone itself, so you allow access when iOS asks rather than connect an account. Only the tools you select are read; the rest are skipped, even if they're connected in Composio.
-3. **Get a brief.** An AI model picks the 3 things to do first, scores each item against this week's goals, set in the Goals tab, and drops the noise. The model runs on your phone, so download it once in Settings → Model or at the end of onboarding (2.6 GB).
-4. **Set your Big 3.** In the Goals tab, write up to three things you want done this week. Every brief ranks against them.
+3. **Get a brief.** An AI model scores each item against your goals, set in the Goals tab, and separates signal from noise. The model runs on your phone, so download it once in Settings → Model or at the end of onboarding (2.6 GB).
+4. **Add a goal.** In the Goals tab, write who you want to become, who will expect something from you, what, and by when. Every brief ranks against it.
 5. **Choose a schedule.** Pick morning, afternoon, evening or night briefs, the time and the days. At that time the phone reminds you, and the brief is written when you open it.
 
 ## What a brief looks like
 
 There are four kinds of brief: morning, afternoon, evening and night. Every brief opens with a greeting for its kind (good morning, good afternoon, good evening or good night) and the date and time it was written. Then, in this order:
 
-1. **Focus:** the 3 most important things to do, drawn from your goals and your tools together, each with its source, the goal it moves, what "done" looks like, and the time slot it sits in. A step that comes from a goal alone, with no tool item behind it, shows "Goals" as its source.
-2. **Day plan:** the whole day in 8 to 14 time blocks, from 07:00 to 00:00, each matched to the energy it needs. The last block, ending at 00:00, closes the day. Blocks before the brief was written show what that time was for; the work still to do goes from then on. Deep work such as studying a language, writing or coding goes in your sharpest hours; light work and short replies go in your dip; calls and collaboration go in steady hours or your second wind. Which hours those are comes from your energy peak in Settings. Calendar events keep their real times and are marked fixed. If an update says how you slept or feel today, the plan follows that instead. On today's brief, the block happening now is highlighted with the current time and moves along each minute. Between blocks the next one is marked, and blocks already over are dimmed.
-3. **Signals:** items scored from 0 to 100 against your goals, highest first, each with its source and the goal it serves. Only items scoring 60 or more are signals (80 or more is critical). Shown open.
-4. **Noise:** what scored under 60, with its source, its score and why it was left out. It starts collapsed.
-5. **Goal progress:** the health of each goal (on track, needs attention, at risk or no evidence), the evidence for it and its next action. The heading sums it up, such as "2 on track, 1 at risk".
-6. **Sources:** every tool you selected, with a sentence or two on what it added up to, how many items it had, and whether it was read today, reused from the cache or failed.
+1. **Signals:** up to 5 items scored from 0 to 100 against your goals and their deadlines, highest first, each with its source, what to do about it and the goal it serves. Only items scoring 60 or more are signals (80 or more is critical). An item that helps or blocks something you still have to deliver, or comes from the person expecting it, scores higher, and more so with 2 days or fewer left.
+2. **Noise:** what scored under 60, with its source, its score and why it can wait. It starts collapsed.
+3. **Sources:** for each tool, a sentence or two on what it added up to.
 
-A second section carries over to the next brief:
-
-- **Note for next brief:** what the next brief should pick up first. It's passed on automatically.
-- **Latest updates:** the 3 newest updates in your ledger, and how many you've logged since this brief was written. The next brief reads every update logged since the last one, up to the newest 20.
-
-**On the Today tab**, a brief reads top to bottom in this order:
-
-1. **Expecting you:** who is waiting on which goal, and by when, taken from the Goals tab rather than the model. Drafts not sent yet are marked, and goals no one is expecting link to the Goals tab.
-2. **This week's Big 3:** how many are done, such as 1/3, with a bar. Next to each goal is the brief's read on it: its health, the evidence and the next step.
-3. **Focus:** the 3 things to do first.
-4. **Signal vs noise:** for each tool read, how many items were signals and how many were noise, as a bar. Then the signals, with the noise and the sources collapsed.
-5. **Day plan:** 07:00 to 23:00.
-6. **Note for next brief**, with the latest updates.
-
-The model still writes a grounding section to reason from, but Today doesn't show it.
+The model also writes a grounding section to reason from, and a short note that the next brief starts from. Neither is shown or read aloud.
 
 What each kind is for:
 
-| Kind | Focus | Day plan | Reads your tools |
-|---|---|---|---|
-| Morning | The 3 most important things to do today | All of today, 07:00–00:00, hardest work in the sharp hours ahead | Yes, once a day |
-| Afternoon | What to finish before the day ends, given what has moved | All of today, 07:00–00:00: the morning as it went, then the rest | Reuses today's data, or reads if there's none |
-| Evening | What to close today or start with tomorrow | All of today, 07:00–00:00, a light evening closing at 00:00 | No, uses the day's data |
-| Night | The 3 things to start with tomorrow | All of tomorrow, 07:00–00:00 | No, uses the day's data |
+| Kind | Signals | Reads your tools |
+|---|---|---|
+| Morning | What matters today | Yes, once a day |
+| Afternoon | What still matters, given what has moved | Reuses today's data, or reads if there's none |
+| Evening | What mattered today and how it ended | No, uses the day's data |
+| Night | What is still open for tomorrow | No, uses the day's data |
 
 Apple Calendar and Apple Reminders are the exception: they're on the phone, so every brief, evening and night included, reads them fresh.
 
-Older briefs, written before this layout, still open. They show the sections they have.
+Older briefs still open. Their signals and noise show the same way, without the sections Today no longer has.
 
-Tap **Update** at the top of the app any time to log what you've done. Updates go into a ledger, which can only be added to. Each brief reads only the updates logged since the last AI-written brief (at most 10), and carries what still matters forward in its short "Note for Next Brief", so your signals and goal status reflect work your tools can't see without resending old updates.
+Tap **Update** at the top of the app any time to log what you've done. Updates go into a ledger, which can only be added to. Each brief reads only the updates logged since the last AI-written brief (at most 10), and carries what still matters forward in its short "Note for Next Brief", so your signals reflect work your tools can't see without resending old updates.
 
 ## The Today screen
 
-- **The latest brief** fills the screen, laid out as above.
+- **Signal vs noise** is the whole screen: the latest brief's signals, with the noise collapsed under them.
+- **Your tools are the filter.** Each selected tool has a row with its signals and noise as counts and a bar. Tap one to see only what it brought, with its summary; tap it again for all of them. A tool that couldn't be read says why in its row.
+- **Only selected tools show.** Turn a tool off in Settings, and what it brought to the brief goes from Today too.
 - **New brief** has a button for each kind. The one that fits the time of day is highlighted: morning until 12:00, afternoon until 17:00, evening until 21:00, then night.
 - **Refetch tools, then write** reads your tools again before writing, for when something just changed. Late in the day it writes an afternoon brief, since evening and night briefs never read your Composio tools. Apple Calendar and Reminders don't need it: every brief reads them.
 - **Earlier briefs** lists the ones before it. Tap one to read it, swipe one left to delete it, or use **delete all**, which keeps the brief you're reading.
 - **Update**, at the top of every screen, logs what you've done.
 
-## Goals (Weekly Big 3)
+## Goals: make it necessary
 
-The Goals tab holds up to three things you want done this week, one line each. That's the whole method: name them on Monday, tick them off as you go.
+Create circumstances that make the person you want to become necessary. You put off cleaning the flat all week, and clean it in an hour once someone says they're coming over. So a goal here isn't a wish with a tick box. It has four parts:
 
-- **Set them in seconds.** Three lines; the return key moves to the next. Two or one is fine too. Tap **edit** to change them during the week; a goal you keep stays done.
-- **Tick them off.** Tap a goal to mark it done, tap again to open it.
-- **Carry over.** Goals left open last week are offered at the top of the tab, one tap to bring them into this week, up to three in all.
-- **Past weeks.** Each week is listed with what got done, such as 2/3.
-- **Reminders, on the phone only.** Friday at 16:00, the goals still open this week. Monday at 09:00, a nudge to set the new week's, once you've set a Big 3 before. Commitments add two more, below. Tapping any of them opens the Goals tab.
+1. **I want to become…** someone who ships in public.
+2. **Who will expect it:** Ana.
+3. **What they'll get:** "show you a working demo".
+4. **By when:** Friday.
 
-### Commitments: make each goal necessary
+All four are needed to save. From then on the question isn't "Am I ready?" but **"What must I deliver by the deadline?"**
 
-You put off cleaning the flat all week, and clean it in an hour once someone says they're coming over. A commitment builds that pressure into a goal: someone outside who expects something from it by a day.
+- **Deliverables.** List up to 7 things under that question and tick them off. Each is due on the deadline unless you give it a day of its own.
+- **OS suggests a promise from the goal's wording.** Learning: teach what you've learned, in a 20-minute session. Writing: show the draft. Building or shipping: show a working demo. Fitness: train together. Meeting people: have someone over for dinner. Anything else: show your progress.
+- **You send it, not OS.** OS drafts the message, such as "Hi Ana — I'd like to show you a working demo on Fri 18 Dec. Does that work for you?", and **share draft** hands it to your own Messages, Mail or WhatsApp. Tap **I sent it** once it's out. Changing who, what or the day makes it a draft again, since that person has to hear about it.
+- **Delivered.** When the person has it, tap **delivered**. Ticking every deliverable doesn't do that for you: the promise is kept when they get it. You can reopen a goal from the delivered list.
+- **Past the deadline,** a goal stays open and asks whether it was delivered or needs a new day.
+- **Up to 5 open goals,** soonest deadline first. They aren't tied to a week.
+- **Two reminders.** At 18:00 the evening before a deadline, with what's still to deliver, and at 09:00 the next morning while a message is drafted but not sent. They're set again each time you open the app.
+- **Share to Notes.** Opens the share sheet with the goal as plain text, for you to pick Notes. iOS gives apps no way to read Notes or write to it directly, so it's a copy, not a sync. On Android it's **share as text**.
 
-- **No one's expecting this yet.** An open goal with no commitment says so under it. Tap that line to make one.
-- **OS suggests one from the goal's wording.** Learning: teach what you've learned, in a 20-minute session. Writing: show the draft. Building or shipping: show a working demo. Fitness: train together. Meeting people: have someone over for dinner. Anything else: show your progress. The day starts on this Friday. You add who, and can change what and when.
-- **You send it, not OS.** OS drafts the message, such as "Hi Ana — I'd like to show you a working demo on Fri 19 Dec. Does that work for you?", and **share draft** hands it to your own Messages, Mail or WhatsApp. Composio stays read-only, and nothing leaves the phone unless you send it.
-- **I sent it.** Tap it once the message is out. Until then the commitment is a draft. Changing who, what or the day makes it a draft again.
-- **Briefs plan back from the day.** Each goal reaches the brief with its commitment and the days left. The Day Plan gets a block to prepare it. With 2 days or fewer to go, its next step comes first in Focus. A draft you haven't sent becomes "Send it:" in Goal Progress. A goal with no commitment gets "Make it necessary:" there, naming someone from your tools when it can, and "someone" when it can't.
-- **Two reminders.** At 18:00 the evening before a commitment is due, and at 09:00 each morning while one is drafted but not sent.
-- **Carry over.** A goal you carry into the new week keeps its commitment if the day is still ahead.
+### Apple Calendar and Reminders
 
-**The Goals tab is the only place for goals.** Every brief ranks your day against this week's open goals and names each by its wording; goals you've ticked off are marked done, so briefs stop planning work for them. With no goals this week, briefs say so and can't rank anything.
+On an iPhone, turn this on from the card in the Goals tab. It's off until you do, and goals work without it.
 
-**Goals from before.** The OKRs Settings used to keep, goals pasted at onboarding, and wishes saved for WOOP (which the Goals tab used before) move to the Goals tab once, as **saved goals**: each OKR becomes its objective, and pasted notes become one goal per line. The editor offers them as one-tap picks, and you can remove them from the Goals tab. Weeks set with WOOP become weeks of one goal, the wish, done if the week was reviewed as achieved.
+| In OS | In Apple's apps |
+|---|---|
+| A goal's deadline | An all-day event in a calendar named OS |
+| A deliverable | A reminder in a list named OS, due on its day or the deadline |
+| A ticked deliverable | A completed reminder |
+| A goal delivered | Its event stays, and its open reminders are completed |
+
+It works both ways. Tick, rename or move a reminder and the deliverable follows. Move the event and the deadline moves, and OS asks you to tell the person. Give the event a time, or rewrite its title or notes, and OS leaves that alone. If you change the same thing in both places, Apple's version wins.
+
+- **OS only touches what it added.** Each item carries a marker, and anything without one is never changed or deleted.
+- **Deleting a reminder only hides the deliverable,** and the goal offers to bring it back. Deleting the event keeps the goal and offers to put it back.
+- **When it syncs:** when the app opens or comes back to the front, when you open or change goals, and before each brief. Not in the background.
+- **Where it goes.** OS makes its calendar and list in iCloud, or on the phone if iCloud is off. It never uses a Google or work account, where colleagues could see it.
+- **Turning it off** asks whether to keep or remove what OS added. The empty OS calendar and list stay, for you to delete.
+- **One phone.** Goals live on one phone. A second phone, or OS installed again, starts its own calendar and list, and the old ones are yours to delete.
+
+**The Goals tab is the only place for goals.** Every brief ranks against your open goals and names each by its wording. What OS added to Calendar and Reminders is left out of what briefs read there, so your own deadlines don't come back as signals. With no goals, items are scored by their own urgency.
+
+**Goals from before.** Open goals from the Weekly Big 3 this week and last become open goals, with their commitments. Finished ones are under **delivered** and older ones under **earlier**, where you can pick them up again. Saved goals are still offered as one-tap picks for a new goal.
 
 ## Settings
 
-- **Energy:** when you're sharpest, which shapes the day plan. Early bird (sharpest 06:00–10:00), Standard (09:00–12:00, the default) or Night owl (16:00–22:00, slow mornings). It's saved as soon as you pick it, and collapses to its name.
 - **Tools:** collapses to how many tools you've selected, and starts open when none are. Tap it to expand. Inside, tools are grouped by category, with the categories and the tools in each listed A to Z. Each category shows how many of its tools you've selected, such as "code 2/5". **Apple** comes first, with Apple Calendar and Apple Reminders, the tools read on the iPhone itself: tick one and allow access when iOS asks. If you said no, its card offers **Open Settings**, since iOS only asks once. Tick any other tool to use it, and connect it through Composio if it isn't connected yet. The Apple group appears on iPhone only.
 - **Keys:** your Composio API key, kept in the phone's Keychain or Keystore. Once set, the section collapses to "Composio connected".
 - **Model:** downloads Qwen 3.5 4B, the model that writes your briefs, and shows its progress. You can remove it here too. Until it's on the phone the section starts open; then it collapses to "Qwen 3.5 4B · on this phone". See [The AI model](#the-ai-model).
@@ -205,12 +207,12 @@ Tools are listed here as they are in Settings: by category, A to Z.
 | | Trello | Open cards assigned to you and their due dates |
 
 - **Only what you select.** A brief reads the tools you ticked in Settings and nothing else, even if other tools are connected in your Composio account.
-- **Read-only.** OS only calls read operations. It can't send, post or delete anything.
+- **Read-only.** OS only calls read operations on the tools you connect through Composio. It can't send, post or delete anything there.
 - **Stored on your phone.** Summaries are cached in the app's SQLite database for 7 days. Briefs and your updates stay until you delete them or erase the app's data in Settings.
 - **Never sent to an AI service.** Those summaries, your goals, your recent updates and the last brief's note go only to the model on your phone. Reading a brief aloud runs on the phone too.
 - **Downloads, not uploads.** The model and the voice are downloaded once, from Ollama's registry and GitHub. Nothing of yours is sent with those requests.
 - **Sent to Composio.** The phone's tool requests go to Composio, under your own account.
-- **Apple Calendar and Reminders never leave the phone.** They're read through EventKit, only with the access you allowed in iOS, and go only to the model on the phone. Selecting Apple Calendar as well as Google Calendar can show the same meeting twice, if your Google account is also added to the iPhone.
+- **What OS reads from Apple Calendar and Reminders never leaves the phone.** It's read through EventKit, only with the access you allowed in iOS, and goes only to the model on the phone. What OS writes there, if you turn on [Apple sync](#apple-calendar-and-reminders), follows those apps' own settings: with iCloud on, it goes to your iCloud, including the names of the people expecting it. Selecting Apple Calendar as well as Google Calendar can show the same meeting twice, if your Google account is also added to the iPhone.
 - **Redacted.** Meeting links, passcodes and common token formats are removed before anything is stored or sent.
 
 ## Today's brief, automatically
@@ -287,19 +289,21 @@ Everything you've saved is on the phone, so your briefs, updates, goals and sche
 
 ## Your data
 
-Settings → Your data → "Erase everything on this phone" removes your key, both models, goals, updates, briefs and schedules from the device, and cancels its reminders. Your tool connections stay in your Composio account. Manage those at [composio.dev](https://composio.dev). Access to Apple Calendar and Reminders stays until you turn it off in iOS Settings → Privacy & Security.
+Settings → Your data → "Erase everything on this phone" removes your key, both models, goals, updates, briefs and schedules from the device, and cancels its reminders. It also removes the events and reminders OS added to Apple's apps, leaving the empty OS calendar and list, and tells you if it couldn't. Your tool connections stay in your Composio account. Manage those at [composio.dev](https://composio.dev). Access to Apple Calendar and Reminders stays until you turn it off in iOS Settings → Privacy & Security.
 
 ## Project layout
 
 ```
 app/              Expo app for iOS and Android.
 app/src/core/     What runs a brief: the SQLite store, collectors, Composio calls, prompts and schedules. No AI network calls.
-app/src/core/phone.ts    What the core reads from the phone itself: calendar events and reminders.
+app/src/core/phone.ts    What the core reads from the phone itself, and writes there for goals: calendar events and reminders.
 app/src/phone.ts         Apple Calendar and Reminders through EventKit (expo-calendar), iOS only.
 app/src/core/models.ts   The on-device model's definition and Qwen's prompt format.
 app/src/core/compose.ts  Brief prompts and the composer.
 app/src/screens/  The Today, Goals, Schedule and Settings screens, and onboarding.
-app/src/core/big3.ts  The Weekly Big 3: weeks, the goals a brief reads, and goal reminders.
+app/src/core/goals.ts  Goals: their limits, the line a brief reads, and goal reminders.
+app/src/core/sync.ts   Two-way sync of goals with Apple Calendar and Reminders.
+app/src/goals/    The goal card, its form and the Apple sync card.
 app/src/ui.tsx    The Lumen theme: colours, fonts and shared controls.
 app/src/llm.ts    The model's download, storage and llama.rn runtime, and shared download state.
 app/src/ModelDownload.tsx  The model download, in Settings and onboarding.
@@ -339,18 +343,19 @@ Reporting a security problem? See [SECURITY.md](SECURITY.md).
 - One person per phone. Briefs don't sync between devices.
 - No web app. A browser has no safe place to keep your API keys.
 - Scheduled briefs are written when you open the app or its reminder, not in the background.
-- Up to three goals a week. Goal reminders are set for the days ahead each time the app opens, so a phone left closed for over a week gets no reminders until it's opened again.
+- Up to 5 open goals. The reminder to send a drafted message is set for the next morning only, each time the app opens.
 - Android builds haven't been tested yet. iOS has.
 - The app needs a development or store build (`npm run ios`), since the model and the voice are native modules. It doesn't work in Expo Go.
 - A brief takes a minute or two on the phone. The model needs about 3 GB of memory while it writes, so it wants a phone with 6 GB of RAM or more.
-- A 4B model can misjudge goal status, so check it before acting.
+- A 4B model can misjudge what matters, so glance at the noise before ignoring it.
 - No brief is written until the model is downloaded (2.6 GB).
 - Reading aloud is iOS only (iOS 18 or newer), and English only.
 - Google Drive, Trello, Jira and GitLab haven't been tried on real accounts yet, and neither have Calendly and HubSpot with real bookings or deals. Salesforce, ClickUp, Microsoft To Do, Microsoft Teams, Zoom and Sentry are new and untested on real accounts, and Composio's default sign-in may not grant what some of them need to read, such as Teams chats or Sentry events. A tool that fails is named in the brief.
 - Calendars cover this week only, through Sunday, so next week's meetings don't appear until Monday. Email covers your last 5 from the last 3 days.
 - You can select the tools listed above. Other Composio tools need a collector first.
 - Apple Calendar and Apple Reminders are iPhone only. Android has no Reminders, and its calendar isn't read yet.
-- Apple Notes can't be read: iOS gives apps no way to read it.
+- Apple Notes can't be read or written: iOS gives apps no way to. Sharing a goal there makes a copy.
+- Apple sync runs while the app is open, so a reminder ticked in Apple's app shows in OS the next time you open it.
 - OS never disconnects your accounts. Manage those at [composio.dev](https://composio.dev).
 
 ## License

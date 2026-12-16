@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Linking, Text, View } from 'react-native';
+import { Alert, Linking, Text, View } from 'react-native';
 import { composioState, modelState } from '../settingsSummary';
 import { COMPOSIO_URL, type Api, type Status } from '../api';
 import { ToolList } from '../ToolList';
-import { DEFAULT_ENERGY_PEAK, ENERGY_PEAK_LABEL, ENERGY_PEAK_PROFILE, ENERGY_PEAKS, type EnergyPeak } from '../core/compose';
 import { megabytes } from '../core/models';
 import { Button, Card, Chip, ErrorNote, Field, message, Screen, Section, Title, useColors, F } from '../ui';
 import { DEFAULT_VOICE_SETTINGS, type VoiceSettings } from '../core/os';
@@ -65,9 +64,11 @@ function DataSection({ api, onErased }: { api: Api; onErased(): void }) {
   const [error, setError] = useState<string | null>(null);
   const erase = async () => {
     try {
-      await api.eraseEverything();
+      const { leftInApple } = await api.eraseEverything();
       await Promise.all([deleteLocalModel().catch(() => undefined), deletePhonon().catch(() => undefined)]);
       setConfirm(false);
+      // An alert, since this screen goes as soon as there's no key.
+      if (leftInApple) Alert.alert('Some of it is still in Apple\'s apps', "Everything on this phone is erased, but OS couldn't remove what it added to Apple Calendar and Reminders. Delete the OS calendar and list there.");
       onErased();
     } catch (e) {
       setError(message(e));
@@ -76,12 +77,12 @@ function DataSection({ api, onErased }: { api: Api; onErased(): void }) {
   return (
     <View style={{ gap: 10 }}>
       <Text style={{ color: c.text, fontFamily: F.sans, fontSize: 15, lineHeight: 22 }}>
-        OS runs on this phone. Your Composio key is in its Keychain, and your goals, updates and briefs are in its own storage. It sends requests only to Composio, to read your tools. Apple Calendar and Reminders are read on the phone and never sent anywhere. Briefs are written and read aloud on this phone, by models downloaded once from Ollama and GitHub.
+        OS runs on this phone. Your Composio key is in its Keychain, and your goals, updates and briefs are in its own storage. It sends requests only to Composio, to read your tools. What it reads from Apple Calendar and Reminders is never sent anywhere. If you keep goals in them, what OS adds goes where those apps keep their data, such as iCloud. Briefs are written and read aloud on this phone, by models downloaded once from Ollama and GitHub.
       </Text>
       <ErrorNote message={error} />
       {confirm ? (
         <>
-          <Text accessibilityLiveRegion="polite" style={{ color: c.text, fontFamily: F.sans, fontSize: 15, lineHeight: 21 }}>Erase your key, goals, updates, briefs, schedules and downloaded models from this phone? This can't be undone. Your Composio connections stay in your Composio account.</Text>
+          <Text accessibilityLiveRegion="polite" style={{ color: c.text, fontFamily: F.sans, fontSize: 15, lineHeight: 21 }}>Erase your key, goals, updates, briefs, schedules and downloaded models from this phone, and what OS added to Apple Calendar and Reminders? This can't be undone. Your Composio connections stay in your Composio account.</Text>
           <View style={{ flexDirection: 'row', gap: 10 }}>
             <View style={{ flex: 1 }}><Button label="Erase" variant="danger" onPress={() => void erase()} /></View>
             <View style={{ flex: 1 }}><Button label="Cancel" variant="secondary" onPress={() => setConfirm(false)} /></View>
@@ -95,31 +96,6 @@ function DataSection({ api, onErased }: { api: Api; onErased(): void }) {
 /** The model that writes briefs, on this phone. */
 function ModelSection({ onChanged }: { onChanged(): void }) {
   return <ModelDownload onChanged={onChanged} />;
-}
-
-/** When energy peaks, so the day plan puts deep work in the sharpest hours. Saved as soon as it's picked. */
-function EnergySection({ api, saved, onChanged }: { api: Api; saved: EnergyPeak; onChanged(): void }) {
-  const c = useColors();
-  const [peak, setPeak] = useState(saved);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => setPeak(saved), [saved]);
-  const pick = (next: EnergyPeak) => {
-    if (next === peak) return;
-    const before = peak;
-    setPeak(next);
-    setError(null);
-    api.saveEnergyPeak(next).then(onChanged, (e) => { setPeak(before); setError(message(e)); });
-  };
-  return (
-    <View style={{ gap: 10 }}>
-      <Text style={{ color: c.ink2, fontFamily: F.text, fontSize: 15, lineHeight: 22 }}>When you're sharpest. The day plan puts deep work there and light work in your dip.</Text>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        {ENERGY_PEAKS.map((p) => <Chip key={p} label={ENERGY_PEAK_LABEL[p]} selected={p === peak} onPress={() => pick(p)} />)}
-      </View>
-      <Text style={{ color: c.muted, fontFamily: F.sans, fontSize: 14, lineHeight: 20 }}>{ENERGY_PEAK_PROFILE[peak]}</Text>
-      <ErrorNote message={error} />
-    </View>
-  );
 }
 
 /** Which Phonon voice reads briefs aloud, and Phonon's download. Saved as soon as it's picked. */
@@ -194,14 +170,11 @@ export function SettingsScreen({ api, status, onChanged }: { api: Api; status: S
   return (
     <Screen>
       <Title>Settings</Title>
-      <Section title="Energy" collapsed summary={ENERGY_PEAK_LABEL[status.energyPeak ?? DEFAULT_ENERGY_PEAK]}>
-        <EnergySection api={api} saved={status.energyPeak ?? DEFAULT_ENERGY_PEAK} onChanged={onChanged} />
-      </Section>
       <Section title="Voice" collapsed summary={!hasPhonon() ? 'Phonon to download' : (status.voice ?? DEFAULT_VOICE_SETTINGS).phononVoice === 'default' ? 'Phonon' : `Phonon · ${phononVoiceName((status.voice ?? DEFAULT_VOICE_SETTINGS).phononVoice)}`}>
         <VoiceSection api={api} saved={status.voice ?? DEFAULT_VOICE_SETTINGS} onChanged={onChanged} />
       </Section>
       <Section title="Tools" collapsed={tools > 0} summary={tools ? `${tools} ${tools === 1 ? 'tool' : 'tools'} selected` : 'None selected'}>
-        <ToolList api={api} />
+        <ToolList api={api} onSaved={onChanged} />
       </Section>
       <Section title="Keys" collapsed={keys.configured} summary={keys.summary}>
         <KeyRow name="Composio" label="Composio API key" state={status.composio} hint={status.composioHint} getKeyUrl={COMPOSIO_URL} onSave={(k) => api.saveComposioKey(k).then(onChanged)} onRemove={() => api.removeCredential('composio').then(onChanged)} />

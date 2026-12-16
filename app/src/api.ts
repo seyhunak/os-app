@@ -8,8 +8,6 @@ export interface Status {
   /** The model that writes briefs, on this phone, and whether it's downloaded. */
   model: { id: string; name: string; bytes: number; installed: boolean };
   timezone: string | null;
-  /** When the user's energy peaks, which shapes the day plan. */
-  energyPeak?: 'early' | 'standard' | 'night';
   /** Who reads a brief aloud. */
   voice?: VoiceSettings;
   selectedToolkits: string[];

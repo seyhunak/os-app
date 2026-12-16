@@ -476,17 +476,12 @@ describe('brief composition', () => {
     assert.doesNotMatch(JSON.stringify(seen!.facts), /meet\.google|123456/);
   });
 
-  it('sends the energy peak from Settings, standard until one is picked', async () => {
-    const seen: BriefInput[] = [];
-    const { os } = await connected({ composer: async (input) => { seen.push(input); return '# Good morning'; } });
-    assert.equal((await os.status()).energyPeak, 'standard');
-    await os.generateBrief('morning');
-    await assert.rejects(os.saveEnergyPeak('lark' as never), OsError);
-    await os.saveEnergyPeak('night');
-    assert.equal((await os.status()).energyPeak, 'night');
-    await os.generateBrief('afternoon');
-    assert.deepEqual(seen.map((i) => i.energyPeak), ['standard', 'night']);
-    assert.match(renderUserPrompt(seen[1]!), /<energy_profile>\nNight owl: .*sharpest 16:00–22:00/);
+  it('forgets the energy setting, which only shaped the day plan', async () => {
+    const { os, store } = await connected({ composer: async () => '# Good morning' });
+    assert.ok(!('energyPeak' in await os.status()));
+    store.setSetting('energy_peak', 'night');
+    createOs({ store, createGateway: () => ({}) as ComposioGateway });
+    assert.equal(store.getSetting('energy_peak'), null);
   });
 
   it('adds the source table even if the model leaves the marker out', async () => {
@@ -509,32 +504,32 @@ describe('brief composition', () => {
     assert.equal(store.latestBrief(), null);
   });
 
-  it('asks for a day plan covering the whole day, 07:00 to 23:00, for every kind of brief', () => {
+  it('no longer asks for what nothing shows', () => {
     for (const kind of ['morning', 'afternoon', 'evening', 'night'] as Kind[]) {
-      const system = briefPrompt().system[kind];
-      assert.match(system, /10 to 16 blocks with no gaps, the first starting at 07:00 and the last ending at 23:00/);
-      assert.match(system, /07:00 to 23:00/);
-      assert.doesNotMatch(system, /00:00/);
+      assert.doesNotMatch(briefPrompt().system[kind], /Focus|Day Plan|Goal Progress|energy|Big 3|Make it necessary|Send it/i);
     }
-    assert.doesNotMatch(briefPrompt().system.morning, /Never plan in the past/);
+  });
+
+  it('ranks by what must be delivered by the deadline', () => {
+    const system = briefPrompt().system.morning;
+    assert.match(system, /helps or blocks something still to deliver, or comes from the person expecting it, scores higher/);
+    assert.match(system, /2 days or fewer left or overdue/);
   });
 
   it('asks for a full, grounded brief: grounding first, up to 5 signals, every other item as noise', () => {
     const system = briefPrompt().system.morning;
     const headings = [...system.matchAll(/^### (.+)$/gm)].map((m) => m[1]);
-    assert.deepEqual(headings, ['Grounding', 'Focus', 'Day Plan', 'Signals', 'Left Out', 'Goal Progress', 'Source Summaries', 'Sources', 'Note for Next Brief']);
+    assert.deepEqual(headings, ['Grounding', 'Signals', 'Left Out', 'Source Summaries', 'Sources', 'Note for Next Brief']);
     assert.match(system, /Depth: write a full brief, not a summary\./);
     assert.match(system, /Signals holds up to 5 items/);
     assert.match(system, /Every item read from source_data appears once, as a signal or in Left Out/);
-    assert.match(system, /<evidence: the tool or update it comes from, and what it shows> → <single next action, and when in the Day Plan>/);
     // Blanks are marked so the model fills them instead of copying them.
     assert.doesNotMatch(system.replace('Never write [Source] or [Tool].', ''), /\[Source\]/);
     assert.match(system, /never "task: German A1; due: 2026-12-05"/);
-    assert.match(system, /These three lines only show the shape\. Write 10 to 16 blocks of your own/);
-    assert.equal(BRIEF_TOKENS, 4_500);
+    assert.equal(BRIEF_TOKENS, 3_000);
   });
 
-  it('tells the model the local weekday and time, so the day plan starts from now', () => {
+  it('tells the model the local weekday and time, so it knows what is still ahead', () => {
     const prompt = renderUserPrompt({ kind: 'afternoon', date: '2026-11-23', weekday: 'Monday', time: '14:05', timezone: 'Europe/Berlin', goals: '', previousNote: null, updates: [], sources: [], facts: {} });
     assert.match(prompt, /^Today is Monday, 2026-11-23, and it is 14:05 in Europe\/Berlin\. Write the afternoon brief\./);
   });
@@ -1023,11 +1018,10 @@ describe('choosing tools', () => {
 });
 
 describe('steering toward goals', () => {
-  it('asks for a focus and for goal-first ranking', async () => {
+  it('asks for goal-first ranking', async () => {
     const model = stubModel('ok');
     await createComposer({ model })({ kind: 'morning', date: 'd', timezone: 'UTC', goals: '', previousNote: null, updates: [], sources: [], facts: {} });
     const prompt = model.prompts[0]!;
-    assert.ok(prompt.indexOf('### Focus') < prompt.indexOf('### Signals'));
     assert.ok(prompt.includes('An [UNALIGNED] item scores at most 79'));
     assert.ok(prompt.includes('Never list items one by one'));
   });

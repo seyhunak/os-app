@@ -1,5 +1,6 @@
-import type { Goal } from './big3';
 import type { Commitment } from './commit';
+import { addDays, weekStartOf, type Deliverable, type Goal } from './goals';
+import type { PhoneSource } from './phone';
 
 export type Kind = 'morning' | 'afternoon' | 'evening' | 'night';
 
@@ -75,6 +76,22 @@ export interface Secrets {
 
 const CACHE_DAYS = 7;
 
+/** How a goal or deliverable is tied to what OS added for it in Apple's apps. */
+export interface AppleLink<B> {
+  appleId: string | null;
+  /** What both sides held when they last agreed. */
+  base: B | null;
+  /** The item lost OS's marker, so it's the user's now and OS leaves it alone. */
+  lost: boolean;
+  /** A deliverable still open when its goal was delivered. */
+  closed: boolean;
+}
+
+const LINK_TABLE: Record<PhoneSource, string> = { calendar: 'promises', reminders: 'deliverables' };
+
+/** A random name for a goal or deliverable, never reused. */
+const newUid = () => Array.from({ length: 4 }, () => Math.random().toString(36).slice(2, 8).padEnd(6, '0')).join('');
+
 export class Store {
   constructor(private readonly db: Sql, private readonly secrets: Secrets) {
     db.exec(`
@@ -93,34 +110,62 @@ export class Store {
       CREATE TABLE IF NOT EXISTS schedules (
         id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, time TEXT NOT NULL, days TEXT NOT NULL,
         timezone TEXT NOT NULL, enabled INTEGER NOT NULL, last_run_at TEXT, last_status TEXT);
-      CREATE TABLE IF NOT EXISTS goals (
-        id INTEGER PRIMARY KEY AUTOINCREMENT, week_start TEXT NOT NULL, position INTEGER NOT NULL,
-        text TEXT NOT NULL, done_at TEXT, created_at TEXT NOT NULL);
-      CREATE INDEX IF NOT EXISTS goals_week ON goals (week_start, position);
+      CREATE TABLE IF NOT EXISTS promises (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL UNIQUE, text TEXT NOT NULL,
+        who TEXT, what TEXT, by_day TEXT, sent_at TEXT, delivered_at TEXT, shelved INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL, moved INTEGER NOT NULL DEFAULT 0, event_removed INTEGER NOT NULL DEFAULT 0,
+        apple_id TEXT, apple_base TEXT, apple_lost INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS deliverables (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL UNIQUE, goal_id INTEGER NOT NULL, text TEXT NOT NULL,
+        due TEXT, done_at TEXT, hidden INTEGER NOT NULL DEFAULT 0, closed INTEGER NOT NULL DEFAULT 0,
+        apple_id TEXT, apple_base TEXT, apple_lost INTEGER NOT NULL DEFAULT 0);
+      CREATE INDEX IF NOT EXISTS deliverables_goal ON deliverables (goal_id, id);
+      CREATE TABLE IF NOT EXISTS apple_removals (uid TEXT PRIMARY KEY, source TEXT NOT NULL, apple_id TEXT);
     `);
-    this.moveWoops();
-    this.addCommitments();
   }
 
-  /** Goals gained a commitment: who expects it, what, by when, and when it was sent. */
-  private addCommitments(): void {
-    const have = new Set(this.db.all('PRAGMA table_info(goals)').map((c) => String(c.name)));
-    for (const col of ['commit_who', 'commit_what', 'commit_by', 'commit_sent_at']) {
-      if (!have.has(col)) this.db.exec(`ALTER TABLE goals ADD COLUMN ${col} TEXT`);
-    }
+  private hasTable(name: string): boolean {
+    return this.db.get("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", name) !== null;
   }
 
   /**
-   * Weekly goals used to be WOOPs. Each week's wish becomes that week's first goal, done when the
-   * week was reviewed as achieved, and the WOOP tables go.
+   * Goals used to be a weekly list, and before that a weekly WOOP. Open ones from this week and
+   * last become open goals, finished ones are delivered, and older unfinished ones are put aside.
+   * The old tables go in the same transaction, so this happens once.
    */
-  private moveWoops(): void {
-    if (!this.db.get("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'woops'")) return;
+  moveWeeklyGoals(now: Date): void {
+    const weekly = this.hasTable('goals');
+    const woops = this.hasTable('woops');
+    if (!weekly && !woops) return;
+    const columns = weekly ? new Set(this.db.all('PRAGMA table_info(goals)').map((c) => String(c.name))) : new Set<string>();
+    const old: Row[] = weekly ? this.db.all('SELECT * FROM goals ORDER BY week_start DESC, position, id') : [];
+    const weeks = new Set(old.map((g) => String(g.week_start)));
+    if (woops) {
+      for (const w of this.db.all('SELECT * FROM woops ORDER BY week_start DESC')) {
+        if (weeks.has(String(w.week_start))) continue;
+        old.push({ week_start: w.week_start, text: w.wish, done_at: w.result === 'achieved' ? w.reviewed_at ?? w.created_at : null, created_at: w.created_at });
+      }
+    }
+    const recent = addDays(weekStartOf(now), -7);
+    const seen = new Map<string, { id: number; week: string; done: boolean; has: boolean }>();
     this.transaction(() => {
-      this.db.run(`INSERT INTO goals (week_start, position, text, done_at, created_at)
-        SELECT week_start, 0, wish, CASE WHEN result = 'achieved' THEN COALESCE(reviewed_at, created_at) END, created_at FROM woops
-        WHERE week_start NOT IN (SELECT week_start FROM goals)`);
-      this.db.exec('DROP TABLE woops; DROP TABLE IF EXISTS woop_checkins;');
+      for (const g of old) {
+        const key = String(g.text).toLowerCase();
+        const fresh = !g.done_at && String(g.week_start) >= recent;
+        const has = Boolean(columns.has('commit_by') && g.commit_who && g.commit_what && g.commit_by);
+        const commitment = has ? [String(g.commit_who), String(g.commit_what), String(g.commit_by), g.commit_sent_at ? String(g.commit_sent_at) : null] : [null, null, null, null];
+        // Newest week first, so a goal carried over keeps its newer copy, finished or not, with
+        // whichever commitment it had.
+        const newer = seen.get(key);
+        if (fresh && newer && !(newer.done && newer.week === String(g.week_start))) {
+          if (has && !newer.has) this.db.run('UPDATE promises SET who = ?, what = ?, by_day = ?, sent_at = ? WHERE id = ?', ...commitment, newer.id);
+          continue;
+        }
+        const { lastInsertRowId } = this.db.run(`INSERT INTO promises (uid, text, who, what, by_day, sent_at, delivered_at, shelved, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          newUid(), String(g.text), ...commitment, g.done_at ? String(g.done_at) : null, g.done_at || fresh ? 0 : 1, String(g.created_at));
+        if (!seen.has(key)) seen.set(key, { id: Number(lastInsertRowId), week: String(g.week_start), done: Boolean(g.done_at), has });
+      }
+      this.db.exec('DROP TABLE IF EXISTS goals; DROP TABLE IF EXISTS woops; DROP TABLE IF EXISTS woop_checkins;');
     });
   }
 
@@ -238,55 +283,125 @@ export class Store {
     this.db.run('UPDATE schedules SET last_run_at = ?, last_status = ? WHERE id = ?', now.toISOString(), status, id);
   }
 
-  /** This week's goals, or any week's, in the order they were written. */
-  listGoals(weekStart: string): Goal[] {
-    return this.db.all('SELECT * FROM goals WHERE week_start = ? ORDER BY position, id', weekStart).map(toGoal);
+  // ——— Goals ———————————————————————————————————————————————————————————
+
+  private goalsWhere(where: string, ...params: Param[]): Goal[] {
+    return this.db.all(`SELECT * FROM promises WHERE ${where}`, ...params).map((row) => toGoal(row,
+      this.db.all('SELECT * FROM deliverables WHERE goal_id = ? ORDER BY id', Number(row.id)).map(toDeliverable)));
   }
 
-  /** Weeks before `weekStart` that have goals, newest first. */
-  listPastGoals(weekStart: string, weeks = 12): Goal[] {
-    return this.db.all(`SELECT * FROM goals WHERE week_start IN (
-      SELECT DISTINCT week_start FROM goals WHERE week_start < ? ORDER BY week_start DESC LIMIT ?)
-      ORDER BY week_start DESC, position, id`, weekStart, weeks).map(toGoal);
+  /** Soonest deadline first, then the ones no one is expecting. */
+  openGoals(): Goal[] {
+    return this.goalsWhere('delivered_at IS NULL AND shelved = 0 ORDER BY by_day IS NULL, by_day, id');
   }
 
-  hasAnyGoals(): boolean {
-    return this.db.get('SELECT 1 AS one FROM goals LIMIT 1') !== null;
+  /** Newest first. */
+  deliveredGoals(): Goal[] {
+    return this.goalsWhere('delivered_at IS NOT NULL ORDER BY delivered_at DESC, id DESC');
+  }
+
+  earlierGoals(): Goal[] {
+    return this.goalsWhere('delivered_at IS NULL AND shelved = 1 ORDER BY id');
   }
 
   getGoal(id: number): Goal | null {
-    const row = this.db.get('SELECT * FROM goals WHERE id = ?', id);
-    return row ? toGoal(row) : null;
+    return this.goalsWhere('id = ?', id)[0] ?? null;
   }
 
-  /**
-   * Replaces a week's goals with these, in order. A goal written the same way as before keeps
-   * whether it's done.
-   */
-  setGoals(weekStart: string, texts: string[], now = new Date(), carried: Map<string, Commitment> = new Map()): Goal[] {
-    const before = new Map(this.listGoals(weekStart).map((g) => [g.text.toLowerCase(), g]));
+  addGoal(g: Pick<Goal, 'text' | 'commitment'>, now = new Date()): Goal {
+    const c = g.commitment;
+    const result = this.db.run('INSERT INTO promises (uid, text, who, what, by_day, sent_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      newUid(), g.text, c?.who ?? null, c?.what ?? null, c?.by ?? null, c?.sentAt ?? null, now.toISOString());
+    return this.getGoal(result.lastInsertRowId)!;
+  }
+
+  updateGoal(id: number, g: Pick<Goal, 'text' | 'commitment' | 'movedInCalendar'>): void {
+    const c = g.commitment;
+    this.db.run('UPDATE promises SET text = ?, who = ?, what = ?, by_day = ?, sent_at = ?, moved = ? WHERE id = ?',
+      g.text, c?.who ?? null, c?.what ?? null, c?.by ?? null, c?.sentAt ?? null, g.movedInCalendar ? 1 : 0, id);
+  }
+
+  /** Finishes a goal or opens it again. Deliverables still open stay so, and are remembered as closed with it. */
+  setDelivered(id: number, at: string | null): void {
     this.transaction(() => {
-      this.db.run('DELETE FROM goals WHERE week_start = ?', weekStart);
-      texts.forEach((text, position) => {
-        const kept = before.get(text.toLowerCase());
-        const c = kept?.commitment ?? carried.get(text.toLowerCase()) ?? null;
-        this.db.run(`INSERT INTO goals (week_start, position, text, done_at, created_at, commit_who, commit_what, commit_by, commit_sent_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          weekStart, position, text, kept?.doneAt ?? null, kept?.createdAt ?? now.toISOString(),
-          c?.who ?? null, c?.what ?? null, c?.by ?? null, c?.sentAt ?? null);
-      });
+      this.db.run('UPDATE promises SET delivered_at = ?, shelved = 0 WHERE id = ?', at, id);
+      if (at) this.db.run('UPDATE deliverables SET closed = 1 WHERE goal_id = ? AND done_at IS NULL AND hidden = 0', id);
     });
-    return this.listGoals(weekStart);
   }
 
-  /** Sets a goal's commitment, or clears it with null. */
-  setCommitment(id: number, c: Commitment | null): boolean {
-    return this.db.run('UPDATE goals SET commit_who = ?, commit_what = ?, commit_by = ?, commit_sent_at = ? WHERE id = ?',
-      c?.who ?? null, c?.what ?? null, c?.by ?? null, c?.sentAt ?? null, id).changes > 0;
+  setEventRemoved(id: number, removed: boolean): void {
+    this.db.run('UPDATE promises SET event_removed = ? WHERE id = ?', removed ? 1 : 0, id);
   }
 
-  setGoalDone(id: number, done: boolean, now = new Date()): boolean {
-    return this.db.run('UPDATE goals SET done_at = ? WHERE id = ?', done ? now.toISOString() : null, id).changes > 0;
+  /** Deletes a goal and what it needed. What OS added to Apple's apps for them is left to the next sync. */
+  deleteGoal(id: number): void {
+    this.transaction(() => {
+      for (const d of this.db.all('SELECT id FROM deliverables WHERE goal_id = ?', id)) this.dropDeliverable(Number(d.id));
+      this.db.run("INSERT OR REPLACE INTO apple_removals (uid, source, apple_id) SELECT uid, 'calendar', apple_id FROM promises WHERE id = ? AND apple_lost = 0", id);
+      this.db.run('DELETE FROM promises WHERE id = ?', id);
+    });
+  }
+
+  getDeliverable(id: number): Deliverable | null {
+    const row = this.db.get('SELECT * FROM deliverables WHERE id = ?', id);
+    return row ? toDeliverable(row) : null;
+  }
+
+  addDeliverable(goalId: number, text: string, due: string | null): void {
+    this.db.run('INSERT INTO deliverables (uid, goal_id, text, due) VALUES (?, ?, ?, ?)', newUid(), goalId, text, due);
+  }
+
+  updateDeliverable(id: number, d: Partial<Pick<Deliverable, 'text' | 'due' | 'doneAt' | 'hidden'>>): void {
+    const before = this.getDeliverable(id);
+    if (!before) return;
+    const next = { ...before, ...d };
+    this.db.run('UPDATE deliverables SET text = ?, due = ?, done_at = ?, hidden = ? WHERE id = ?', next.text, next.due, next.doneAt, next.hidden ? 1 : 0, id);
+  }
+
+  deleteDeliverable(id: number): void {
+    this.transaction(() => this.dropDeliverable(id));
+  }
+
+  private dropDeliverable(id: number): void {
+    this.db.run("INSERT OR REPLACE INTO apple_removals (uid, source, apple_id) SELECT uid, 'reminders', apple_id FROM deliverables WHERE id = ? AND apple_lost = 0", id);
+    this.db.run('DELETE FROM deliverables WHERE id = ?', id);
+  }
+
+  // ——— What OS added to Apple Calendar and Reminders ———————————————————
+
+  /** How a goal or deliverable is tied to its event or reminder. Null once it's deleted. */
+  getLink<B>(source: PhoneSource, id: number): AppleLink<B> | null {
+    const row = this.db.get(`SELECT * FROM ${LINK_TABLE[source]} WHERE id = ?`, id);
+    return row ? {
+      appleId: (row.apple_id as string | null) ?? null,
+      base: row.apple_base ? JSON.parse(String(row.apple_base)) as B : null,
+      lost: row.apple_lost === 1,
+      closed: row.closed === 1,
+    } : null;
+  }
+
+  /** False when the goal or deliverable is gone. */
+  saveLink<B>(source: PhoneSource, id: number, link: Partial<AppleLink<B>>): boolean {
+    const before = this.getLink<B>(source, id);
+    if (!before) return false;
+    const next = { ...before, ...link };
+    const base = next.base ? JSON.stringify(next.base) : null;
+    if (source === 'reminders') this.db.run('UPDATE deliverables SET apple_id = ?, apple_base = ?, apple_lost = ?, closed = ? WHERE id = ?', next.appleId, base, next.lost ? 1 : 0, next.closed ? 1 : 0, id);
+    else this.db.run('UPDATE promises SET apple_id = ?, apple_base = ?, apple_lost = ? WHERE id = ?', next.appleId, base, next.lost ? 1 : 0, id);
+    return true;
+  }
+
+  clearLinks(source: PhoneSource): void {
+    this.db.run(`UPDATE ${LINK_TABLE[source]} SET apple_id = NULL, apple_base = NULL, apple_lost = 0`);
+    this.db.run('DELETE FROM apple_removals WHERE source = ?', source);
+  }
+
+  listRemovals(source: PhoneSource): Array<{ uid: string; appleId: string | null }> {
+    return this.db.all('SELECT * FROM apple_removals WHERE source = ?', source).map((r) => ({ uid: String(r.uid), appleId: (r.apple_id as string | null) ?? null }));
+  }
+
+  removalDone(uid: string): void {
+    this.db.run('DELETE FROM apple_removals WHERE uid = ?', uid);
   }
 
   /** Copies a brief over from the old server setup, keeping its original time. */
@@ -297,7 +412,7 @@ export class Store {
 
   /** Removes everything OS keeps on this phone: every table's rows and both keys. */
   eraseAll(): void {
-    this.db.exec('DELETE FROM settings; DELETE FROM pulls; DELETE FROM briefs; DELETE FROM ledger; DELETE FROM schedules; DELETE FROM goals;');
+    this.db.exec('DELETE FROM settings; DELETE FROM pulls; DELETE FROM briefs; DELETE FROM ledger; DELETE FROM schedules; DELETE FROM promises; DELETE FROM deliverables; DELETE FROM apple_removals;');
     this.secrets.delete('composio');
     this.secrets.delete('openrouter');
     // Erasing means starting over, not importing the old copy again.
@@ -342,16 +457,31 @@ function toSchedule(row: Row): Schedule {
   };
 }
 
-function toGoal(row: Row): Goal {
+function toGoal(row: Row, deliverables: Deliverable[]): Goal {
   return {
     id: Number(row.id),
-    weekStart: String(row.week_start),
-    position: Number(row.position),
+    uid: String(row.uid),
     text: String(row.text),
-    doneAt: (row.done_at as string | null) ?? null,
-    createdAt: String(row.created_at),
-    commitment: row.commit_who && row.commit_what && row.commit_by
-      ? { who: String(row.commit_who), what: String(row.commit_what), by: String(row.commit_by), sentAt: (row.commit_sent_at as string | null) ?? null }
+    commitment: row.who && row.what && row.by_day
+      ? { who: String(row.who), what: String(row.what), by: String(row.by_day), sentAt: (row.sent_at as string | null) ?? null } satisfies Commitment
       : null,
+    deliverables,
+    deliveredAt: (row.delivered_at as string | null) ?? null,
+    shelved: row.shelved === 1,
+    createdAt: String(row.created_at),
+    movedInCalendar: row.moved === 1,
+    event: row.event_removed === 1 ? 'removed' : 'ok',
+  };
+}
+
+function toDeliverable(row: Row): Deliverable {
+  return {
+    id: Number(row.id),
+    uid: String(row.uid),
+    goalId: Number(row.goal_id),
+    text: String(row.text),
+    due: (row.due as string | null) ?? null,
+    doneAt: (row.done_at as string | null) ?? null,
+    hidden: row.hidden === 1,
   };
 }

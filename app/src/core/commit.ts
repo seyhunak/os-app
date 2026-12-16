@@ -29,7 +29,7 @@ const FALLBACK = 'show you my progress';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-// Its own date helpers, the same as big3's, so big3 can import this file without a cycle.
+// Its own date helpers, the same as goals', so goals can import this file without a cycle.
 const pad = (n: number) => String(n).padStart(2, '0');
 const localDay = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const parse = (day: string) => {
@@ -66,6 +66,12 @@ export function suggestCommitment(goal: string, now: Date): { what: string; by: 
 /** The message the user sends from their own apps. */
 export const draftMessage = (c: Pick<Commitment, 'who' | 'what' | 'by'>) =>
   `Hi ${c.who.trim()} — I'd like to ${c.what.trim()} on ${shortDay(c.by)}. Does that work for you?`;
+
+/** The promise as it's shown, about the person: "Show Ana a working demo", or "Train together · Ana". */
+export function promise(what: string, who: string): string {
+  const text = /\byou\b/i.test(what) ? what.replace(/\byou\b/i, () => who) : `${what} · ${who}`;
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
 
 /** How far off it is, in words: "3 days left", "due today", "2 days overdue". */
 export function dueIn(by: string, now: Date): string {

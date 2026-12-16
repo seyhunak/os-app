@@ -6,6 +6,7 @@ import type { BriefInput } from '../src/core/compose';
 import { SOURCES_MARKER } from '../src/core/compose';
 import type { PhoneAccess, PhoneData, PhoneEvent, PhoneReminder, PhoneSource } from '../src/core/phone';
 import { createOs } from '../src/core/os';
+import { firstOfEach, movedTo } from '../src/core/phone';
 import { memoryStore, stubModel } from './helpers';
 
 // A Friday morning, 06:00 UTC.
@@ -96,6 +97,17 @@ describe('Apple Reminders', () => {
   });
 });
 
+describe('what OS added itself', () => {
+  it('is left out of both Apple tools, and other links are not', async () => {
+    const { phone } = fakePhone({
+      events: [event('Show Ana a demo', '2026-11-06T00:00:00.000Z', { url: 'os://goal/abc' }), event('Standup', '2026-11-06T09:00:00.000Z', { url: 'https://zoom.us/j/1' })],
+      reminders: [reminder('Record the demo', '2026-11-06T00:00:00.000Z', { url: 'os://deliverable/abc' }), reminder('Pay rent', '2026-11-06T00:00:00.000Z', { url: null })],
+    });
+    assert.deepEqual((await calendar.collect(phone, NOW, 'UTC') as Array<{ title: string }>).map((e) => e.title), ['Standup']);
+    assert.deepEqual((await reminders.collect(phone, NOW, 'UTC') as Array<{ task: string }>).map((r) => r.task), ['Pay rent']);
+  });
+});
+
 describe('tools on the phone', () => {
   const noComposio = () => { throw new Error('Composio should not be called'); };
   const setup = (phone?: PhoneData) => {
@@ -164,5 +176,18 @@ describe('tools on the phone', () => {
     await os.selectToolkits(['apple_reminders']);
     const [source] = (await os.generateBrief('morning')).sources;
     assert.deepEqual([source!.status, source!.detail], ['error', 'EventKit is busy']);
+  });
+});
+
+describe('changing what is in Calendar', () => {
+  it('moves a date by whole days, keeping its time, as text EventKit accepts', () => {
+    const at = new Date(2026, 11, 18, 15, 30);
+    assert.equal(movedTo(at, '2026-12-21'), new Date(2026, 11, 21, 15, 30).toISOString());
+    // Across a clock change the time on the clock stays.
+    assert.equal(movedTo(new Date(2026, 2, 27, 9, 0).toISOString(), '2026-03-30'), new Date(2026, 2, 30, 9, 0).toISOString());
+  });
+
+  it('takes the first of a repeating event', () => {
+    assert.deepEqual(firstOfEach([{ id: 'a', n: 1 }, { id: 'b', n: 2 }, { id: 'a', n: 3 }]).map((e) => e.n), [1, 2]);
   });
 });

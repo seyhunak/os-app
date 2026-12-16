@@ -113,11 +113,13 @@ function Root() {
   useEffect(() => {
     if (!api || !status || !isOnboarded(status)) return;
     void runDue();
+    void api.syncApple();
     const appState = AppState.addEventListener('change', (next) => {
       if (next !== 'active') return;
       void runDue();
       // Goal reminders are one-off dates, so they're set again for the days ahead.
       api.syncGoalReminders();
+      void api.syncApple();
     });
     const tapped = Notifications.addNotificationResponseReceivedListener((response) => {
       if (response.notification.request.content.data?.goals === true) setTab('goals');
@@ -151,7 +153,7 @@ function Root() {
         <ScheduledBanner writing={refresh.writingScheduled} />
         <UpdateModal api={api} visible={updating} onClose={() => setUpdating(false)} />
         <View style={{ flex: 1 }}>
-          {tab === 'today' ? <TodayScreen api={api} hasSchedules={status.hasSchedules} onSchedule={() => setTab('schedule')} onGoals={() => setTab('goals')} /> : null}
+          {tab === 'today' ? <TodayScreen api={api} selected={status.selectedToolkits} hasSchedules={status.hasSchedules} onSchedule={() => setTab('schedule')} /> : null}
           {tab === 'goals' ? <GoalsScreen api={api} /> : null}
           {tab === 'schedule' ? <SchedulesScreen api={api} onChanged={() => void reload()} /> : null}
           {tab === 'settings' ? <SettingsScreen api={api} status={status} onChanged={() => void reload()} /> : null}
