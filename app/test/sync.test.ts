@@ -4,7 +4,8 @@ import type { ComposioGateway } from '../src/core/composio';
 import { BriefService } from '../src/core/briefs';
 import { createOs } from '../src/core/os';
 import { FakeApple } from './fakeApple';
-import { memoryStore } from './helpers';
+import { memorySecrets, memorySql, memoryStore } from './helpers';
+import { Store } from '../src/core/db';
 
 const WED = new Date(2026, 11, 16, 12, 0);
 const SHIP = { text: 'Someone who ships in public', who: 'Ana', what: 'show you a working demo', by: '2026-12-18' };
@@ -51,12 +52,12 @@ describe('what OS writes to Apple', () => {
     assert.deepEqual(apple.writes, []);
   });
 
-  it('skips goals no one is expecting', async () => {
+  it('is only the goal while no one is expecting it', async () => {
     const { os, store, apple } = await synced();
     const g = store.addGoal({ text: 'Run', commitment: null }, WED);
     await os.addDeliverable(g.id, 'Buy shoes');
     await os.syncApple();
-    assert.deepEqual([apple.events_.size, apple.reminders_.size], [1, 2]);
+    assert.deepEqual([apple.events_.size, apple.work.length], [1, 2]);
   });
 
   it('follows edits, ticks and a moved deadline', async () => {
@@ -79,7 +80,7 @@ describe('what OS writes to Apple', () => {
     assert.deepEqual(apple.titles(), ['Record the walkthrough']);
     await os.deleteGoal(id);
     await os.syncApple();
-    assert.deepEqual([apple.events_.size, apple.reminders_.size], [0, 0]);
+    assert.deepEqual([apple.events_.size, apple.work.length], [0, 0]);
   });
 });
 
@@ -140,7 +141,7 @@ describe('what comes back from Apple', () => {
     apple.late.clear();
     await os.syncApple();
     assert.equal(d('Fix the login crash').hidden, false);
-    assert.equal(apple.reminders_.size, 2);
+    assert.equal(apple.work.length, 2);
   });
 
   it('a moved event moves the deadline and what follows it, and the person needs telling', async () => {
@@ -201,10 +202,9 @@ describe('when both sides changed', () => {
 });
 
 describe('what sync never does', () => {
-  it("touches the user's own items, even in the OS list", async () => {
+  it("touches items with a link of their own, or in other lists and calendars", async () => {
     const { os, apple, id } = await synced();
-    const home = apple.event.home;
-    apple.events_.set('mine', { id: 'mine', marker: null, title: 'Dentist', notes: '', day: '2026-12-18', home });
+    apple.events_.set('mine', { id: 'mine', marker: null, title: 'Dentist', notes: '', day: '2026-12-18', home: 'work' });
     apple.reminders_.set('mine', { id: 'mine', marker: 'https://example.com', title: 'Milk', due: null, done: false, home: apple.reminder('Fix the login crash').home });
     apple.reminders_.set('other', { id: 'other', marker: 'os://deliverable/someone-else', title: 'From the iPad', due: null, done: false, home: apple.reminder('Fix the login crash').home });
     await os.deleteGoal(id);
@@ -237,7 +237,7 @@ describe('what sync never does', () => {
     apple.late.clear();
     await os.syncApple();
     assert.deepEqual(goal().deliverables.map((x) => x.hidden), [false, false, false]);
-    assert.equal(apple.reminders_.size, 3);
+    assert.equal(apple.work.length, 3);
   });
 
   it('takes lost access or a failed read for a deletion, or lets them throw', async () => {
@@ -265,7 +265,7 @@ describe('finding things again', () => {
     apple.reminders_.set('new-id', { ...old, id: 'new-id', done: true });
     await os.syncApple();
     assert.ok(d('Fix the login crash').doneAt);
-    assert.equal(apple.reminders_.size, 2);
+    assert.equal(apple.work.length, 2);
   });
 
   it('makes no duplicate when the app closed before saving the id', async () => {
@@ -273,7 +273,7 @@ describe('finding things again', () => {
     store.saveLink('reminders', d('Fix the login crash').id, { appleId: null, base: null });
     store.saveLink('calendar', id, { appleId: null, base: null });
     await os.syncApple();
-    assert.deepEqual([apple.events_.size, apple.reminders_.size], [1, 2]);
+    assert.deepEqual([apple.events_.size, apple.work.length], [1, 2]);
   });
 
   it('makes the list and calendar again when they are gone, with everything in them', async () => {
@@ -282,7 +282,7 @@ describe('finding things again', () => {
     apple.events_.clear();
     apple.reminders_.clear();
     await os.syncApple();
-    assert.deepEqual([apple.homes.size, apple.events_.size, apple.reminders_.size], [2, 1, 2]);
+    assert.deepEqual([apple.homes.size, apple.events_.size, apple.work.length], [2, 1, 2]);
     assert.deepEqual(goal().deliverables.map((x) => x.hidden), [false, false]);
   });
 
@@ -301,7 +301,7 @@ describe('a delivered goal', () => {
     await os.setDeliverableDone(d('Fix the login crash').id, true);
     await os.setDelivered(id, true);
     await os.syncApple();
-    assert.deepEqual([...apple.reminders_.values()].map((r) => r.done), [true, true]);
+    assert.deepEqual(apple.work.map((r) => r.done), [true, true]);
     assert.equal(d('Record the walkthrough').doneAt, null);
     apple.event.day = '2026-12-25';
     await os.syncApple();
@@ -339,7 +339,7 @@ describe('turning it on and off', () => {
     const state = await os.setAppleSync(true);
     assert.deepEqual([state.on, state.access], [true, { calendar: 'denied', reminders: 'granted' }]);
     await os.syncApple();
-    assert.deepEqual([apple.events_.size, apple.reminders_.size], [0, 2]);
+    assert.deepEqual([apple.events_.size, apple.work.length], [0, 2]);
   });
 
   it('stays off when nothing is allowed', async () => {
@@ -353,27 +353,27 @@ describe('turning it on and off', () => {
     apple.canCreate = false;
     await os.setAppleSync(true);
     await os.syncApple();
-    assert.deepEqual((await os.appleSync()).problems, ['Calendar needs iCloud turned on, or a calendar on this phone, to hold your deadlines.', 'Reminders needs iCloud turned on, or a list on this phone, to hold your deliverables.']);
+    assert.deepEqual((await os.appleSync()).problems, ['Calendar needs iCloud turned on, or a calendar on this phone, to hold your deadlines.', 'Reminders needs iCloud turned on, or a list on this phone, to hold your goals.']);
     assert.equal(goal().event, 'ok');
   });
 
   it('keeps what it added, and finds it when turned on again', async () => {
     const { os, apple } = await synced();
     await os.setAppleSync(false);
-    assert.equal(apple.reminders_.size, 2);
+    assert.equal(apple.work.length, 2);
     await os.setAppleSync(true);
     await os.syncApple();
-    assert.deepEqual([apple.events_.size, apple.reminders_.size], [1, 2]);
+    assert.deepEqual([apple.events_.size, apple.work.length], [1, 2]);
   });
 
   it('removes what it added when asked, delivered goals included, and when everything is erased', async () => {
     const { os, apple, id } = await synced();
     await os.setDelivered(id, true);
     const off = await os.setAppleSync(false, true);
-    assert.deepEqual([off.on, apple.events_.size, apple.reminders_.size], [false, 0, 0]);
+    assert.deepEqual([off.on, apple.events_.size, apple.work.length], [false, 0, 0]);
     const other = await synced();
     await other.os.eraseEverything();
-    assert.deepEqual([other.apple.events_.size, other.apple.reminders_.size, (await other.os.goals()).open.length], [0, 0, 0]);
+    assert.deepEqual([other.apple.events_.size, other.apple.work.length, (await other.os.goals()).open.length], [0, 0, 0]);
   });
 
   it("says so when it couldn't remove them", async () => {
@@ -427,7 +427,7 @@ describe('when Apple fails partway', () => {
     apple.failOn = null;
     await os.syncApple();
     assert.ok(goal().deliverables.every((d) => !d.hidden));
-    assert.equal(apple.reminders_.size, 3);
+    assert.equal(apple.work.length, 3);
   });
 
   it('keeps saying so when what it added could not be removed', async () => {
@@ -446,4 +446,352 @@ it('a goal delivered while its reminder is being made still completes that remin
   await os.syncApple();
   await os.syncApple();
   assert.equal(apple.reminder('Invite people').done, true);
+});
+
+describe('goals in Reminders', () => {
+  it('are there with their wording and deadline, or with no day while no one expects them', async () => {
+    const { os, apple, store, goal } = await synced();
+    const { id: _i, home: _h, ...mine } = apple.goals[0]!;
+    assert.deepEqual(mine, { marker: `os://goal/${goal().uid}`, title: SHIP.text, due: '2026-12-18', done: false });
+    store.addGoal({ text: 'Run', commitment: null }, WED);
+    await os.syncApple();
+    assert.deepEqual(apple.goals.map((r) => [r.title, r.due]), [[SHIP.text, '2026-12-18'], ['Run', null]]);
+  });
+
+  it('follow a new wording and day, and go when the goal is deleted', async () => {
+    const { os, apple, id } = await synced();
+    await os.saveGoal({ id, ...SHIP, text: 'Someone who demos', by: '2026-12-21' });
+    await os.syncApple();
+    assert.deepEqual(apple.goals.map((r) => [r.title, r.due]), [['Someone who demos', '2026-12-21']]);
+    await os.deleteGoal(id);
+    await os.syncApple();
+    assert.deepEqual([apple.goals.length, apple.events_.size], [0, 0]);
+  });
+
+  it('ticked there are delivered, with their other reminders, and unticked are open again', async () => {
+    const { os, apple, goal, d } = await synced();
+    apple.goals[0]!.done = true;
+    await os.syncApple();
+    assert.equal(goal().deliveredAt, WED.toISOString());
+    assert.deepEqual(apple.work.map((r) => r.done), [true, true]);
+    assert.equal(d('Record the walkthrough').doneAt, null);
+    apple.goals[0]!.done = false;
+    await os.syncApple();
+    await os.syncApple();
+    assert.equal(goal().deliveredAt, null);
+    assert.deepEqual([...apple.reminders_.values()].map((r) => r.done), [false, false, false]);
+  });
+
+  it('delivered in OS are ticked there, and reopening takes it back', async () => {
+    const { os, apple, id, goal } = await synced();
+    await os.setDelivered(id, true);
+    await os.syncApple();
+    assert.equal(apple.goals[0]!.done, true);
+    await os.setDelivered(id, false);
+    await os.syncApple();
+    assert.deepEqual([apple.goals[0]!.done, goal().deliveredAt], [false, null]);
+  });
+
+  it('renamed or moved there change the goal and its event in the same sync', async () => {
+    const { os, apple, id, goal } = await synced();
+    await os.markCommitmentSent(id, true);
+    await os.syncApple();
+    Object.assign(apple.goals[0]!, { title: 'Someone who demos', due: '2026-12-21' });
+    await os.syncApple();
+    assert.deepEqual([goal().text, goal().commitment!.by, goal().commitment!.sentAt, goal().movedInCalendar], ['Someone who demos', '2026-12-21', null, true]);
+    assert.equal(apple.event.day, '2026-12-21');
+    assert.match(apple.event.notes, /^Someone who demos/);
+    assert.equal(apple.reminder('Record the walkthrough').due, '2026-12-21');
+    apple.writes = [];
+    await os.syncApple();
+    assert.deepEqual(apple.writes, []);
+  });
+
+  it('follow a moved event, and get their day back when it was cleared', async () => {
+    const { os, apple } = await synced();
+    apple.event.day = '2026-12-22';
+    await os.syncApple();
+    assert.equal(apple.goals[0]!.due, '2026-12-22');
+    apple.goals[0]!.due = null;
+    await os.syncApple();
+    assert.equal(apple.goals[0]!.due, '2026-12-22');
+  });
+
+  it('deleted there keep the goal, until put back', async () => {
+    const { os, apple, id, goal } = await synced();
+    apple.reminders_.delete(apple.goals[0]!.id);
+    await os.syncApple();
+    await os.syncApple();
+    assert.deepEqual([goal().reminder, apple.goals.length], ['removed', 0]);
+    await os.putBackReminder(id);
+    await os.syncApple();
+    assert.deepEqual([goal().reminder, apple.goals.length], ['ok', 1]);
+  });
+});
+
+describe('what the user adds in Apple', () => {
+  const others = (os: Awaited<ReturnType<typeof synced>>['os'], id: number) => os.goals().then((v) => v.open.filter((g) => g.id !== id));
+
+  it('to the OS list becomes a goal once, with its day, and is marked', async () => {
+    const { os, apple, id } = await synced();
+    const mine = apple.addReminder('  Learn  to sail', { due: '2026-12-30' });
+    await os.syncApple();
+    const [g] = await others(os, id);
+    assert.deepEqual([g!.text, g!.commitment, g!.day], ['Learn to sail', null, '2026-12-30']);
+    assert.deepEqual(apple.reminders_.get(mine.id), { ...mine, marker: `os://goal/${g!.uid}` });
+    assert.equal(apple.events_.size, 1);
+    apple.writes = [];
+    await os.syncApple();
+    assert.deepEqual([(await others(os, id)).length, apple.writes], [1, []]);
+    await os.saveGoal({ id: g!.id, text: g!.text, who: 'Bo', what: 'sail with you', by: '2026-12-30' });
+    await os.syncApple();
+    assert.equal(apple.events_.size, 2);
+  });
+
+  it('keeps a day changed or cleared before anyone expects it', async () => {
+    const { os, apple, id } = await synced();
+    const mine = apple.addReminder('Sail', { due: '2026-12-30' });
+    await os.syncApple();
+    apple.reminders_.get(mine.id)!.due = '2027-01-02';
+    await os.syncApple();
+    assert.equal((await others(os, id))[0]!.day, '2027-01-02');
+    apple.reminders_.get(mine.id)!.due = null;
+    await os.syncApple();
+    assert.equal((await others(os, id))[0]!.day, null);
+    assert.equal(apple.reminders_.get(mine.id)!.due, null);
+  });
+
+  it('to the OS calendar becomes a goal, with a reminder, and keeps its own notes', async () => {
+    const { os, apple, id } = await synced();
+    const mine = apple.addEvent('Give a talk', '2026-12-22', { notes: 'Room 4' });
+    await os.syncApple();
+    const [g] = await others(os, id);
+    assert.deepEqual([g!.text, g!.day], ['Give a talk', '2026-12-22']);
+    assert.deepEqual(apple.goals.map((r) => [r.title, r.due]), [[SHIP.text, '2026-12-18'], ['Give a talk', '2026-12-22']]);
+    await os.saveGoal({ id: g!.id, text: 'Give two talks', who: 'Bo', what: 'give you a talk', by: '2026-12-23' });
+    await os.syncApple();
+    assert.deepEqual(apple.events_.get(mine.id), { ...mine, marker: `os://goal/${g!.uid}`, title: 'Give two talks', day: '2026-12-23' });
+    Object.assign(apple.events_.get(mine.id)!, { title: 'Give one talk', day: '2026-12-24' });
+    await os.syncApple();
+    const [after] = await others(os, id);
+    assert.deepEqual([after!.text, after!.commitment!.by, apple.goals[1]!.title, apple.goals[1]!.due], ['Give one talk', '2026-12-24', 'Give one talk', '2026-12-24']);
+    assert.equal(apple.events_.size, 2);
+  });
+
+  it('is left alone when done, unnamed, linked, repeating, past, or in another list', async () => {
+    const { os, apple, id } = await synced();
+    apple.addReminder('Done', { done: true });
+    apple.addReminder('  ');
+    apple.addReminder('Linked', { marker: 'https://example.com' });
+    apple.addReminder('Weekly', { repeats: true });
+    apple.addReminder('Elsewhere', { home: 'groceries' });
+    apple.addReminder('Fix the login crash');
+    apple.addEvent('Past', '2026-12-15');
+    apple.addEvent('Weekly', '2026-12-18', { repeats: true });
+    apple.addEvent('Elsewhere', '2026-12-18', { home: 'work' });
+    apple.writes = [];
+    await os.syncApple();
+    assert.deepEqual([await others(os, id), apple.writes], [[], []]);
+  });
+
+  it('waits while five goals are open, and the card says so', async () => {
+    const { os, apple, id } = await synced();
+    for (const t of ['A', 'B', 'C', 'D', 'E', 'F']) apple.addReminder(t);
+    await os.syncApple();
+    assert.deepEqual((await others(os, id)).map((g) => g.text), ['A', 'B', 'C', 'D']);
+    assert.deepEqual((await os.appleSync()).problems, ['2 more in the OS list or calendar are waiting. 5 open goals is the most, so deliver or delete one first.']);
+    await os.setDelivered(id, true);
+    await os.syncApple();
+    assert.equal((await os.goals()).open.length, 5);
+    assert.deepEqual((await os.appleSync()).problems, ['1 more in the OS list or calendar is waiting. 5 open goals is the most, so deliver or delete one first.']);
+  });
+
+  it('keeps a long name in Apple as it was written', async () => {
+    const { os, apple, id } = await synced();
+    const mine = apple.addReminder('y'.repeat(200));
+    await os.syncApple();
+    await os.syncApple();
+    assert.equal((await others(os, id))[0]!.text.length, 120);
+    assert.equal(apple.reminders_.get(mine.id)!.title.length, 200);
+  });
+
+  it('is marked on the next sync when marking failed, without a second goal', async () => {
+    const { os, apple, id } = await synced();
+    const mine = apple.addReminder('Sail');
+    apple.failOn = 'Sail';
+    await os.syncApple();
+    apple.failOn = null;
+    await os.syncApple();
+    assert.equal((await others(os, id)).length, 1);
+    assert.match(apple.reminders_.get(mine.id)!.marker!, /^os:\/\/goal/);
+  });
+
+  it('never comes back as a goal once its marker was taken off', async () => {
+    const { os, apple, id } = await synced();
+    apple.goals[0]!.marker = null;
+    await os.syncApple();
+    await os.deleteGoal(id);
+    await os.syncApple();
+    await os.syncApple();
+    assert.deepEqual([(await os.goals()).open, apple.titles()], [[], [SHIP.text]]);
+  });
+
+  it('stays when sync is turned off and removed, is found again, and is let go when everything is erased', async () => {
+    const { os, apple, id } = await synced();
+    const mine = apple.addReminder('Sail');
+    const talk = apple.addEvent('Give a talk', '2026-12-22');
+    await os.syncApple();
+    await os.setAppleSync(false, true);
+    assert.deepEqual([[...apple.reminders_.keys()], [...apple.events_.keys()]], [[mine.id], [talk.id]]);
+    await os.setAppleSync(true);
+    await os.syncApple();
+    assert.equal((await others(os, id)).length, 2);
+    assert.equal(apple.goals.length, 3);
+    await os.eraseEverything();
+    assert.deepEqual([[...apple.reminders_.values()], [...apple.events_.values()]], [[mine], [talk]].map((x) => x.map((i) => ({ ...i, marker: null }))));
+  });
+
+  it('goes when its goal is deleted in OS', async () => {
+    const { os, apple, id } = await synced();
+    const mine = apple.addReminder('Sail');
+    await os.syncApple();
+    await os.deleteGoal((await others(os, id))[0]!.id);
+    await os.syncApple();
+    assert.equal(apple.reminders_.has(mine.id), false);
+  });
+});
+
+it('a phone updated from before goals were in Reminders gets them there', async () => {
+  const sql = memorySql();
+  sql.exec(`CREATE TABLE promises (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL UNIQUE, text TEXT NOT NULL,
+    who TEXT, what TEXT, by_day TEXT, sent_at TEXT, delivered_at TEXT, shelved INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL, moved INTEGER NOT NULL DEFAULT 0, event_removed INTEGER NOT NULL DEFAULT 0,
+    apple_id TEXT, apple_base TEXT, apple_lost INTEGER NOT NULL DEFAULT 0);
+    INSERT INTO promises (uid, text, who, what, by_day, created_at) VALUES ('abc', 'Old goal', 'Ana', 'show you', '2026-12-18', 'x');`);
+  const apple = new FakeApple();
+  const make = () => createOs({ store: new Store(sql, memorySecrets()), createGateway: () => ({}) as ComposioGateway, phone: apple.phone, now: () => WED });
+  await make().setAppleSync(true);
+  await make().syncApple();
+  assert.deepEqual(apple.goals.map((r) => [r.title, r.due, r.marker]), [['Old goal', '2026-12-18', 'os://goal/abc']]);
+});
+
+describe('goals in Reminders, when things overlap', () => {
+  const others = async (os: Awaited<ReturnType<typeof synced>>['os'], id: number) => (await os.goals()).open.filter((g) => g.id !== id);
+
+  it('a goal reopened while its reminder is being ticked stays open', async () => {
+    const { os, apple, id, goal, d } = await synced();
+    const update = apple.updateReminder.bind(apple);
+    let reopened = false;
+    apple.updateReminder = async (item, change) => {
+      await update(item, change);
+      if (change.done && !reopened) { reopened = true; await os.setDelivered(id, false); }
+    };
+    await os.setDelivered(id, true);
+    for (let i = 0; i < 3; i++) await os.syncApple();
+    assert.equal(goal().deliveredAt, null);
+    assert.equal(d('Record the walkthrough').doneAt, null);
+    assert.deepEqual([...apple.reminders_.values()].map((r) => r.done), [false, false, false]);
+  });
+
+  it("what the user changed on their own item while sync was off isn't undone", async () => {
+    const { os, apple, id } = await synced();
+    const mine = apple.addReminder('Sail');
+    const talk = apple.addEvent('Give a talk', '2026-12-22');
+    await os.syncApple();
+    await os.setAppleSync(false, true);
+    Object.assign(apple.reminders_.get(mine.id)!, { title: 'Sail far', due: '2026-12-30' });
+    Object.assign(apple.events_.get(talk.id)!, { title: 'Give a speech', day: '2026-12-23' });
+    await os.setAppleSync(true);
+    await os.syncApple();
+    assert.deepEqual((await others(os, id)).map((g) => [g.text, g.day]).sort(), [['Give a speech', '2026-12-23'], ['Sail far', '2026-12-30']]);
+    assert.equal(apple.reminders_.get(mine.id)!.title, 'Sail far');
+  });
+
+  it('a tick made before a new item could be marked counts', async () => {
+    const { os, apple, id } = await synced();
+    const mine = apple.addReminder('Sail');
+    apple.failOn = 'Sail';
+    await os.syncApple();
+    apple.failOn = null;
+    apple.reminders_.get(mine.id)!.done = true;
+    await os.syncApple();
+    assert.deepEqual([(await others(os, id)).length, apple.reminders_.get(mine.id)!.done], [0, true]);
+  });
+
+  it('an item named like an open goal stays out after that goal is closed', async () => {
+    const { os, apple, id } = await synced();
+    apple.addReminder(SHIP.text);
+    await os.syncApple();
+    await os.setDelivered(id, true);
+    await os.syncApple();
+    await os.syncApple();
+    assert.deepEqual((await os.goals()).open, []);
+  });
+
+  it('an event and a reminder with one name are one goal, and both stay the user\'s', async () => {
+    const { os, apple, id } = await synced();
+    const event = apple.addEvent('Dentist', '2026-12-22');
+    const mine = apple.addReminder('Dentist');
+    apple.addReminder('Dentist');
+    await os.syncApple();
+    assert.equal((await others(os, id)).length, 1);
+    assert.deepEqual([apple.goals.length, apple.reminders_.get(mine.id)!.due], [2, '2026-12-22']);
+    await os.setAppleSync(false, true);
+    assert.ok(apple.events_.has(event.id) && apple.reminders_.has(mine.id));
+  });
+
+  it('an event named like a goal without a day gives it one', async () => {
+    const { os, apple, id } = await synced();
+    apple.addReminder('Dentist');
+    await os.syncApple();
+    apple.addEvent('Dentist', '2026-12-22');
+    await os.syncApple();
+    assert.deepEqual((await others(os, id)).map((g) => [g.text, g.day]), [['Dentist', '2026-12-22']]);
+    assert.equal(apple.goals.at(-1)!.due, '2026-12-22');
+  });
+
+  it('an event put back by OS is its own to remove', async () => {
+    const { os, apple, id } = await synced();
+    const mine = apple.addEvent('Give a talk', '2026-12-22');
+    await os.syncApple();
+    apple.events_.delete(mine.id);
+    await os.syncApple();
+    await os.putBackEvent((await others(os, id))[0]!.id);
+    await os.syncApple();
+    assert.equal(apple.events_.size, 2);
+    await os.setAppleSync(false, true);
+    assert.equal(apple.events_.size, 0);
+  });
+
+  it('a name cut in the middle of an emoji is left as written', async () => {
+    const { os, apple } = await synced();
+    const title = `${'y'.repeat(119)}🚀 and more`;
+    const mine = apple.addReminder(title);
+    await os.syncApple();
+    await os.syncApple();
+    assert.equal(apple.reminders_.get(mine.id)!.title, title);
+  });
+
+  it('an event that was waiting gets its reminder in the sync that made room', async () => {
+    const { os, apple } = await synced();
+    for (const t of ['A', 'B', 'C', 'D']) apple.addReminder(t);
+    await os.syncApple();
+    apple.addEvent('Give a talk', '2026-12-22');
+    await os.syncApple();
+    apple.reminder('A').done = true;
+    await os.syncApple();
+    assert.ok(apple.reminder('Give a talk'));
+    assert.deepEqual((await os.appleSync()).problems, []);
+  });
+
+  it("a repeating event isn't deleted with its goal", async () => {
+    const { os, apple, id } = await synced();
+    const mine = apple.addEvent('Give a talk', '2026-12-22');
+    await os.syncApple();
+    apple.events_.get(mine.id)!.repeats = true;
+    await os.deleteGoal((await others(os, id))[0]!.id);
+    await os.syncApple();
+    assert.ok(apple.events_.has(mine.id));
+  });
 });

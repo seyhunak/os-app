@@ -83,11 +83,27 @@ export interface AppleLink<B> {
   base: B | null;
   /** The item lost OS's marker, so it's the user's now and OS leaves it alone. */
   lost: boolean;
+  /** The user added the item in Apple's app, so OS only removes it along with the goal. */
+  theirs: boolean;
   /** A deliverable still open when its goal was delivered. */
   closed: boolean;
 }
 
-const LINK_TABLE: Record<PhoneSource, string> = { calendar: 'promises', reminders: 'deliverables' };
+/** A goal's event, a deliverable's reminder, or a goal's own reminder. */
+export type LinkKind = PhoneSource | 'goals';
+
+const LINK: Record<LinkKind, { table: string; id: string; base: string; lost: string; theirs: string | null; source: PhoneSource }> = {
+  calendar: { table: 'promises', id: 'apple_id', base: 'apple_base', lost: 'apple_lost', theirs: 'event_theirs', source: 'calendar' },
+  reminders: { table: 'deliverables', id: 'apple_id', base: 'apple_base', lost: 'apple_lost', theirs: null, source: 'reminders' },
+  goals: { table: 'promises', id: 'reminder_id', base: 'reminder_base', lost: 'reminder_lost', theirs: 'reminder_theirs', source: 'reminders' },
+};
+/** A goal's reminder is removed under its own name, since its event goes by the goal's uid. */
+const GOAL_KEY = 'goal/';
+
+/** Columns added to goals since they were first kept in Apple's apps. */
+const GOAL_COLUMNS = {
+  reminder_id: 'TEXT', reminder_base: 'TEXT', reminder_lost: 'INTEGER NOT NULL DEFAULT 0', reminder_removed: 'INTEGER NOT NULL DEFAULT 0', event_theirs: 'INTEGER NOT NULL DEFAULT 0', reminder_theirs: 'INTEGER NOT NULL DEFAULT 0',
+};
 
 /** A random name for a goal or deliverable, never reused. */
 const newUid = () => Array.from({ length: 4 }, () => Math.random().toString(36).slice(2, 8).padEnd(6, '0')).join('');
@@ -121,7 +137,10 @@ export class Store {
         apple_id TEXT, apple_base TEXT, apple_lost INTEGER NOT NULL DEFAULT 0);
       CREATE INDEX IF NOT EXISTS deliverables_goal ON deliverables (goal_id, id);
       CREATE TABLE IF NOT EXISTS apple_removals (uid TEXT PRIMARY KEY, source TEXT NOT NULL, apple_id TEXT);
+      CREATE TABLE IF NOT EXISTS apple_left (source TEXT NOT NULL, apple_id TEXT NOT NULL, PRIMARY KEY (source, apple_id));
     `);
+    const has = new Set(db.all('PRAGMA table_info(promises)').map((c) => String(c.name)));
+    for (const [name, type] of Object.entries(GOAL_COLUMNS)) if (!has.has(name)) db.exec(`ALTER TABLE promises ADD COLUMN ${name} ${type}`);
   }
 
   private hasTable(name: string): boolean {
@@ -308,17 +327,17 @@ export class Store {
     return this.goalsWhere('id = ?', id)[0] ?? null;
   }
 
-  addGoal(g: Pick<Goal, 'text' | 'commitment'>, now = new Date()): Goal {
+  addGoal(g: Pick<Goal, 'text' | 'commitment'> & Partial<Pick<Goal, 'day'>>, now = new Date()): Goal {
     const c = g.commitment;
     const result = this.db.run('INSERT INTO promises (uid, text, who, what, by_day, sent_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      newUid(), g.text, c?.who ?? null, c?.what ?? null, c?.by ?? null, c?.sentAt ?? null, now.toISOString());
+      newUid(), g.text, c?.who ?? null, c?.what ?? null, c?.by ?? g.day ?? null, c?.sentAt ?? null, now.toISOString());
     return this.getGoal(result.lastInsertRowId)!;
   }
 
-  updateGoal(id: number, g: Pick<Goal, 'text' | 'commitment' | 'movedInCalendar'>): void {
+  updateGoal(id: number, g: Pick<Goal, 'text' | 'commitment' | 'movedInCalendar'> & Partial<Pick<Goal, 'day'>>): void {
     const c = g.commitment;
     this.db.run('UPDATE promises SET text = ?, who = ?, what = ?, by_day = ?, sent_at = ?, moved = ? WHERE id = ?',
-      g.text, c?.who ?? null, c?.what ?? null, c?.by ?? null, c?.sentAt ?? null, g.movedInCalendar ? 1 : 0, id);
+      g.text, c?.who ?? null, c?.what ?? null, c?.by ?? g.day ?? null, c?.sentAt ?? null, g.movedInCalendar ? 1 : 0, id);
   }
 
   /** Finishes a goal or opens it again. Deliverables still open stay so, and are remembered as closed with it. */
@@ -333,11 +352,16 @@ export class Store {
     this.db.run('UPDATE promises SET event_removed = ? WHERE id = ?', removed ? 1 : 0, id);
   }
 
+  setReminderRemoved(id: number, removed: boolean): void {
+    this.db.run('UPDATE promises SET reminder_removed = ? WHERE id = ?', removed ? 1 : 0, id);
+  }
+
   /** Deletes a goal and what it needed. What OS added to Apple's apps for them is left to the next sync. */
   deleteGoal(id: number): void {
     this.transaction(() => {
       for (const d of this.db.all('SELECT id FROM deliverables WHERE goal_id = ?', id)) this.dropDeliverable(Number(d.id));
       this.db.run("INSERT OR REPLACE INTO apple_removals (uid, source, apple_id) SELECT uid, 'calendar', apple_id FROM promises WHERE id = ? AND apple_lost = 0", id);
+      this.db.run(`INSERT OR REPLACE INTO apple_removals (uid, source, apple_id) SELECT '${GOAL_KEY}' || uid, 'goals', reminder_id FROM promises WHERE id = ? AND reminder_lost = 0`, id);
       this.db.run('DELETE FROM promises WHERE id = ?', id);
     });
   }
@@ -370,38 +394,63 @@ export class Store {
   // ——— What OS added to Apple Calendar and Reminders ———————————————————
 
   /** How a goal or deliverable is tied to its event or reminder. Null once it's deleted. */
-  getLink<B>(source: PhoneSource, id: number): AppleLink<B> | null {
-    const row = this.db.get(`SELECT * FROM ${LINK_TABLE[source]} WHERE id = ?`, id);
+  getLink<B>(kind: LinkKind, id: number): AppleLink<B> | null {
+    const at = LINK[kind];
+    const row = this.db.get(`SELECT * FROM ${at.table} WHERE id = ?`, id);
     return row ? {
-      appleId: (row.apple_id as string | null) ?? null,
-      base: row.apple_base ? JSON.parse(String(row.apple_base)) as B : null,
-      lost: row.apple_lost === 1,
+      appleId: (row[at.id] as string | null) ?? null,
+      base: row[at.base] ? JSON.parse(String(row[at.base])) as B : null,
+      lost: row[at.lost] === 1,
+      theirs: at.theirs !== null && row[at.theirs] === 1,
       closed: row.closed === 1,
     } : null;
   }
 
   /** False when the goal or deliverable is gone. */
-  saveLink<B>(source: PhoneSource, id: number, link: Partial<AppleLink<B>>): boolean {
-    const before = this.getLink<B>(source, id);
+  saveLink<B>(kind: LinkKind, id: number, link: Partial<AppleLink<B>>): boolean {
+    const before = this.getLink<B>(kind, id);
     if (!before) return false;
     const next = { ...before, ...link };
     const base = next.base ? JSON.stringify(next.base) : null;
-    if (source === 'reminders') this.db.run('UPDATE deliverables SET apple_id = ?, apple_base = ?, apple_lost = ?, closed = ? WHERE id = ?', next.appleId, base, next.lost ? 1 : 0, next.closed ? 1 : 0, id);
-    else this.db.run('UPDATE promises SET apple_id = ?, apple_base = ?, apple_lost = ? WHERE id = ?', next.appleId, base, next.lost ? 1 : 0, id);
+    const at = LINK[kind];
+    this.db.run(`UPDATE ${at.table} SET ${at.id} = ?, ${at.base} = ?, ${at.lost} = ? WHERE id = ?`, next.appleId, base, next.lost ? 1 : 0, id);
+    if (at.theirs) this.db.run(`UPDATE ${at.table} SET ${at.theirs} = ? WHERE id = ?`, next.theirs ? 1 : 0, id);
+    if (kind === 'reminders') this.db.run('UPDATE deliverables SET closed = ? WHERE id = ?', next.closed ? 1 : 0, id);
+    if (next.lost && next.appleId) this.leaveAlone(at.source, next.appleId);
     return true;
   }
 
+  /** Forgets what OS added. The user's own items stayed, and so does what OS knows of them. */
   clearLinks(source: PhoneSource): void {
-    this.db.run(`UPDATE ${LINK_TABLE[source]} SET apple_id = NULL, apple_base = NULL, apple_lost = 0`);
-    this.db.run('DELETE FROM apple_removals WHERE source = ?', source);
+    for (const [kind, at] of Object.entries(LINK)) {
+      if (at.source !== source) continue;
+      this.db.run(`UPDATE ${at.table} SET ${at.id} = NULL, ${at.base} = NULL, ${at.lost} = 0${at.theirs ? ` WHERE ${at.theirs} = 0` : ''}`);
+      this.db.run('DELETE FROM apple_removals WHERE source = ?', kind);
+    }
   }
 
-  listRemovals(source: PhoneSource): Array<{ uid: string; appleId: string | null }> {
-    return this.db.all('SELECT * FROM apple_removals WHERE source = ?', source).map((r) => ({ uid: String(r.uid), appleId: (r.apple_id as string | null) ?? null }));
+  /** `key` is what `removalDone` takes. */
+  listRemovals(kind: LinkKind): Array<{ key: string; uid: string; appleId: string | null }> {
+    return this.db.all('SELECT * FROM apple_removals WHERE source = ?', kind).map((r) => {
+      const key = String(r.uid);
+      return { key, uid: kind === 'goals' ? key.slice(GOAL_KEY.length) : key, appleId: (r.apple_id as string | null) ?? null };
+    });
   }
 
-  removalDone(uid: string): void {
-    this.db.run('DELETE FROM apple_removals WHERE uid = ?', uid);
+  removalDone(key: string): void {
+    this.db.run('DELETE FROM apple_removals WHERE uid = ?', key);
+  }
+
+  /** Remembers an item that lost OS's marker, so it isn't taken for a new one. */
+  leaveAlone(source: PhoneSource, appleId: string): void {
+    this.db.run('INSERT OR IGNORE INTO apple_left (source, apple_id) VALUES (?, ?)', source, appleId);
+  }
+
+  /** Every item in Apple's app that OS already knows: tied to something, or left alone. */
+  knownAppleIds(source: PhoneSource): Set<string> {
+    const rows = this.db.all('SELECT apple_id FROM apple_left WHERE source = ?', source);
+    for (const at of Object.values(LINK)) if (at.source === source) rows.push(...this.db.all(`SELECT ${at.id} AS apple_id FROM ${at.table} WHERE ${at.id} IS NOT NULL`));
+    return new Set(rows.map((r) => String(r.apple_id)));
   }
 
   /** Copies a brief over from the old server setup, keeping its original time. */
@@ -412,7 +461,7 @@ export class Store {
 
   /** Removes everything OS keeps on this phone: every table's rows and both keys. */
   eraseAll(): void {
-    this.db.exec('DELETE FROM settings; DELETE FROM pulls; DELETE FROM briefs; DELETE FROM ledger; DELETE FROM schedules; DELETE FROM promises; DELETE FROM deliverables; DELETE FROM apple_removals;');
+    this.db.exec('DELETE FROM settings; DELETE FROM pulls; DELETE FROM briefs; DELETE FROM ledger; DELETE FROM schedules; DELETE FROM promises; DELETE FROM deliverables; DELETE FROM apple_removals; DELETE FROM apple_left;');
     this.secrets.delete('composio');
     this.secrets.delete('openrouter');
     // Erasing means starting over, not importing the old copy again.
@@ -465,12 +514,14 @@ function toGoal(row: Row, deliverables: Deliverable[]): Goal {
     commitment: row.who && row.what && row.by_day
       ? { who: String(row.who), what: String(row.what), by: String(row.by_day), sentAt: (row.sent_at as string | null) ?? null } satisfies Commitment
       : null,
+    day: (row.by_day as string | null) ?? null,
     deliverables,
     deliveredAt: (row.delivered_at as string | null) ?? null,
     shelved: row.shelved === 1,
     createdAt: String(row.created_at),
     movedInCalendar: row.moved === 1,
     event: row.event_removed === 1 ? 'removed' : 'ok',
+    reminder: row.reminder_removed === 1 ? 'removed' : 'ok',
   };
 }
 

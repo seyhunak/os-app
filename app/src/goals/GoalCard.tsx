@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Platform, Pressable, Share, Text, TextInput, View } from 'react-native';
 import type { Api } from '../api';
 import { daysLeft, draftMessage, dueIn, promise, shortDay } from '../core/commit';
-import { addDays, localDay, MAX_DELIVERABLES, noteText, TEXT_LIMIT, type Deliverable, type Goal } from '../core/goals';
+import { dueDay, addDays, localDay, MAX_DELIVERABLES, noteText, TEXT_LIMIT, type Deliverable, type Goal } from '../core/goals';
 import { Button, Card, Chip, display, ErrorNote, F, message, R, useColors } from '../ui';
 import { DayPicker, GoalForm } from './GoalForm';
 
@@ -170,7 +170,9 @@ export function GoalCard({ api, goal, reload }: { api: Api; goal: Goal; reload()
             <Text style={{ color: daysLeft(k.by, now) <= 2 ? c.danger : c.cool, fontFamily: F.monoMedium, fontSize: 14, lineHeight: 20 }}>{`${shortDay(k.by)} · ${dueIn(k.by, now)}`}</Text>
           </>
         ) : <TextButton label="no one's expecting this yet · make it necessary" tone="accent" onPress={() => setMode('edit')} />}
-        {k && goal.event === 'removed' ? <TextButton label="removed from Calendar · put it back" onPress={() => void act(() => api.putBackEvent(goal.id))} /> : null}
+        {!k && goal.day ? <Text style={{ color: c.muted, fontFamily: F.monoMedium, fontSize: 14, lineHeight: 20 }}>{shortDay(goal.day)}</Text> : null}
+        {goal.event === 'removed' && dueDay(goal) ? <TextButton label="removed from Calendar · put it back" onPress={() => void act(() => api.putBackEvent(goal.id))} /> : null}
+        {goal.reminder === 'removed' ? <TextButton label="removed from Reminders · put it back" onPress={() => void act(() => api.putBackReminder(goal.id))} /> : null}
       </View>
 
       {k && !k.sentAt && !late ? <Draft goal={goal} act={act} api={api} /> : null}
@@ -193,7 +195,7 @@ export function GoalCard({ api, goal, reload }: { api: Api; goal: Goal; reload()
       <ErrorNote message={error} />
       {mode === 'delete' ? (
         <View accessibilityLiveRegion="polite" style={{ gap: 8 }}>
-          <Text style={{ color: c.text, fontFamily: F.sans, fontSize: 15, lineHeight: 21 }}>Delete this goal and everything in it? What OS added to Calendar and Reminders for it goes too.</Text>
+          <Text style={{ color: c.text, fontFamily: F.sans, fontSize: 15, lineHeight: 21 }}>Delete this goal and everything in it? Its event and reminders in Apple's apps go too, even ones you added there.</Text>
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <View style={{ flex: 1 }}><Button label="delete" variant="danger" onPress={() => void act(() => api.deleteGoal(goal.id))} /></View>
             <View style={{ flex: 1 }}><Button label="cancel" variant="secondary" onPress={() => setMode('view')} /></View>

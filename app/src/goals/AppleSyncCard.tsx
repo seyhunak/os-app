@@ -6,7 +6,7 @@ import { TextButton } from './GoalCard';
 
 export type AppleState = Awaited<ReturnType<Api['appleSync']>>;
 
-/** Keeps deadlines in Apple Calendar and deliverables in Apple Reminders, both ways. Off until it's asked for. */
+/** Keeps goals in Apple Calendar and Reminders, both ways. Off until it's asked for. */
 export function AppleSyncCard({ api, state, onState, reload }: { api: Api; state: AppleState; onState(state: AppleState): void; reload(): Promise<void> }) {
   const c = useColors();
   const [busy, setBusy] = useState(false);
@@ -35,10 +35,10 @@ export function AppleSyncCard({ api, state, onState, reload }: { api: Api; state
       <Text accessibilityRole="header" style={{ color: c.text, ...display, fontSize: 26, lineHeight: 28 }}>{state.on ? 'in calendar and reminders' : 'keep it where you look'}</Text>
       <Text style={text}>
         {state.on
-          ? 'Deadlines are in Apple Calendar and deliverables in Apple Reminders. Tick, rename or move them in either place.'
-          : 'Keep deadlines in Apple Calendar and deliverables in Apple Reminders. Tick, rename or move them in either place.'}
+          ? 'Goals and what you must deliver are in Apple Reminders, and deadlines in Apple Calendar. Tick, rename or move them in either place. Add a reminder to the OS list, or an event to the OS calendar, and it becomes a goal.'
+          : 'Keep goals and what you must deliver in Apple Reminders, and deadlines in Apple Calendar. Tick, rename or move them in either place.'}
       </Text>
-      <Text style={{ color: c.muted, fontFamily: F.sans, fontSize: 13, lineHeight: 19 }}>OS uses a calendar and a list of its own, and never changes yours. With iCloud on, they go to your iCloud, names included.</Text>
+      <Text style={{ color: c.muted, fontFamily: F.sans, fontSize: 13, lineHeight: 19 }}>OS uses a calendar and a list of its own, and never changes your others. With iCloud on, they go to your iCloud, names included.</Text>
       {denied.length ? (
         <View style={{ gap: 4 }}>
           <Text style={{ color: c.danger, fontFamily: F.sans, fontSize: 14, lineHeight: 20 }}>{`OS isn't allowed to use ${names}, so ${denied.length > 1 ? 'nothing is' : 'that half isn\'t'} synced.`}</Text>
@@ -50,7 +50,7 @@ export function AppleSyncCard({ api, state, onState, reload }: { api: Api; state
       {!state.on ? <Button label="turn on" variant="secondary" busy={busy} onPress={() => void set(true)} />
         : leaving ? (
           <View accessibilityLiveRegion="polite" style={{ gap: 8 }}>
-            <Text style={text}>Keep what OS added to Calendar and Reminders, or remove it? The empty OS calendar and list stay either way.</Text>
+            <Text style={text}>Keep what OS added to Calendar and Reminders, or remove it? Anything you added there yourself stays, and so do the OS calendar and list.</Text>
             <Button label="turn off and keep it" variant="secondary" busy={busy} onPress={() => void set(false)} />
             <Button label="turn off and remove it" variant="danger" disabled={busy} onPress={() => void set(false, true)} />
             <TextButton label="cancel" onPress={() => setLeaving(false)} />

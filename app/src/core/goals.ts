@@ -35,6 +35,8 @@ export interface Goal {
   text: string;
   /** Who outside expects something, what, and by when, or null while no one does. */
   commitment: Commitment | null;
+  /** The day it had in Apple's apps when it was added there, until someone expects it and it has a deadline. */
+  day: string | null;
   deliverables: Deliverable[];
   /** When the person got it, or null while the goal is open. */
   deliveredAt: string | null;
@@ -45,7 +47,12 @@ export interface Goal {
   movedInCalendar: boolean;
   /** Whether its event was removed in Apple Calendar. */
   event: 'ok' | 'removed';
+  /** Whether its reminder was removed in Apple Reminders. */
+  reminder: 'ok' | 'removed';
 }
+
+/** The day a goal is due, as far as it has one. */
+export const dueDay = (g: Goal): string | null => g.commitment?.by ?? g.day;
 
 // ——— Dates, in local time ————————————————————————————————————————————
 

@@ -467,6 +467,13 @@ export function createOs(deps: OsDeps) {
       store.saveLink('calendar', goalId, { appleId: null, base: null });
       return changed(goalId);
     },
+    /** Adds a goal to Apple Reminders again after its reminder was removed there. */
+    async putBackReminder(goalId: number) {
+      goalOr(goalId);
+      store.setReminderRemoved(goalId, false);
+      store.saveLink('goals', goalId, { appleId: null, base: null });
+      return changed(goalId);
+    },
     /** A promise that would make this goal necessary, and a day, before the user names who. */
     async suggestCommitment(text: string) {
       return suggestCommitment(text, now());
@@ -478,7 +485,7 @@ export function createOs(deps: OsDeps) {
       store.updateGoal(id, { ...goal, commitment: { ...goal.commitment, sentAt: sent ? now().toISOString() : null }, movedInCalendar: false });
       return changed(id);
     },
-    /** Whether deadlines and deliverables are kept in Apple Calendar and Reminders, and what's in the way. */
+    /** Whether goals are kept in Apple Calendar and Reminders, and what's in the way. */
     appleSync: () => appleState(),
     /**
      * Turns it on, asking the phone for access, or off. Turning it off leaves what OS added, unless
@@ -511,7 +518,7 @@ export function createOs(deps: OsDeps) {
     async eraseEverything() {
       // Off first, so no sync puts back what's being removed.
       apple.turn(false);
-      const removed = await apple.removeAll();
+      const removed = await apple.removeAll(true);
       store.eraseAll();
       schedulesChanged();
       goalsChanged();

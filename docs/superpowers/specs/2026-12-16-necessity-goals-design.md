@@ -29,7 +29,8 @@ to live where the user already looks, it also goes into Apple Calendar and Remin
 - Background sync. Changes are picked up when the app opens or a brief is written.
 - Writing to any Composio tool. They stay read-only.
 - Sync on Android. Goals work there without it.
-- Importing reminders or events the user adds themselves, even to the OS list. *(call)*
+- Importing reminders or events from the user's other lists and calendars. Ones added to the OS list
+  or calendar become goals: see [Goals in Reminders](#goals-in-reminders-both-ways).
 
 ## Anti-goals
 
@@ -292,3 +293,41 @@ sends the drafted message to the person. On Android it's labelled "share as text
 
 File layout, table and column names, exact wording and styling in line with the current screens,
 and how the sync is split into pieces. README and SETUP.md must describe the new behaviour.
+
+## Goals in Reminders, both ways
+
+Added later the same day, and it replaces what's above where they differ. With sync on and no
+deliverables, the OS list was empty, which looked broken. The user asked for goals themselves to sync
+both ways, and approved this.
+
+| In Reminders or Calendar | In OS |
+|---|---|
+| An open goal is a reminder in the OS list: its wording, due on the deadline | Written when sync runs, with or without someone expecting it |
+| Goal ticked | The goal is delivered, which completes its other reminders |
+| Goal unticked | The goal opens again, if there's room |
+| Goal renamed | The goal's wording changes |
+| Goal given another day | The deadline moves, as when its event is moved, and the event follows in the same sync |
+| Goal's reminder deleted | The goal stays, with "removed from Reminders · put it back" |
+| A new reminder in the OS list | A new goal, with no one expecting it yet. Its day is offered as the deadline |
+| A new event in the OS calendar | The same |
+
+Approaches: making each new reminder a deliverable was ruled out, since nothing says which goal it
+belongs to. Nesting deliverables under their goal isn't possible: the library has no subtasks.
+
+Calls made while building:
+
+- **What becomes a goal:** items in OS's own list or calendar, not done, with a name and an empty URL
+  field, that don't repeat. Events must be today or later. One named like an open goal
+  becomes that goal's event or reminder if it has none. Any other namesake is left alone for good,
+  so a lost marker can't make copies.
+- **Marking:** OS writes its marker in the item's URL field. That's the only thing it adds to it.
+- **More than 5 open goals:** the rest wait where they are, and the sync card says how many.
+- **An event the user made** keeps its notes. Its title is the goal's wording, and renaming either
+  renames the other.
+- **Turning sync off and removing** leaves items the user made. So does erasing, which also takes the
+  marker off them. Deleting the goal in OS deletes them, and the confirmation says so.
+- **An item that lost its marker** is remembered, so it never comes back as a new goal.
+- **An event made to repeat** stays when its goal is deleted, since only one of them would go.
+- **Both moved:** if the event and the reminder were moved to different days, the reminder's day wins.
+
+Notes stays a one-time copy: iOS has no way for an app to read it.

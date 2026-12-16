@@ -40,7 +40,7 @@
         "expo-calendar",
         {
           "calendarPermission": "OS reads your events to write your brief, and adds your deadlines if you turn that on.",
-          "remindersPermission": "OS reads your reminders to write your brief, and adds what you must deliver if you turn that on."
+          "remindersPermission": "OS reads your reminders to write your brief, and adds your goals if you turn that on."
         }
       ],
       [

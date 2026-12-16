@@ -107,21 +107,24 @@ On an iPhone, turn this on from the card in the Goals tab. It's off until you do
 
 | In OS | In Apple's apps |
 |---|---|
+| A goal | A reminder in a list named OS, due on the deadline |
 | A goal's deadline | An all-day event in a calendar named OS |
-| A deliverable | A reminder in a list named OS, due on its day or the deadline |
+| A deliverable | A reminder in the same list, due on its day or the deadline |
 | A ticked deliverable | A completed reminder |
-| A goal delivered | Its event stays, and its open reminders are completed |
+| A goal delivered | Its event stays, and its reminders are completed |
+| A new goal, with no one expecting it yet | A reminder you add to the OS list, or an event you add to the OS calendar |
 
-It works both ways. Tick, rename or move a reminder and the deliverable follows. Move the event and the deadline moves, and OS asks you to tell the person. Give the event a time, or rewrite its title or notes, and OS leaves that alone. If you change the same thing in both places, Apple's version wins.
+It works both ways. Tick, rename or move a reminder and the goal or deliverable follows: ticking a goal there delivers it, and unticking opens it again. Move the event or the goal's reminder and the deadline moves, and OS asks you to tell the person. Give the event a time, or rewrite its title or notes, and OS leaves that alone. If you change the same thing in both places, Apple's version wins.
 
-- **OS only touches what it added.** Each item carries a marker, and anything without one is never changed or deleted.
-- **Deleting a reminder only hides the deliverable,** and the goal offers to bring it back. Deleting the event keeps the goal and offers to put it back.
+- **Add a goal from Apple's apps.** A new reminder in the OS list, or an event from today on in the OS calendar, becomes a goal, and its day is offered as the deadline. OS then asks who will expect it. Repeating items and events with a link are left alone, and so are ones named like a goal that's already there. With 5 goals open, the rest wait, and the card says so.
+- **OS never touches your other lists and calendars.** Each item it syncs carries a marker, and anything without one is never changed or deleted.
+- **Deleting in Apple's apps never deletes a goal.** Deleting a deliverable's reminder only hides it, and the goal offers to bring it back. Deleting a goal's event or reminder offers to put it back. Deleting a goal in OS does delete its event and reminders.
 - **When it syncs:** when the app opens or comes back to the front, when you open or change goals, and before each brief. Not in the background.
 - **Where it goes.** OS makes its calendar and list in iCloud, or on the phone if iCloud is off. It never uses a Google or work account, where colleagues could see it.
-- **Turning it off** asks whether to keep or remove what OS added. The empty OS calendar and list stay, for you to delete.
+- **Turning it off** asks whether to keep or remove what OS added. What you added there yourself stays, and so do the OS calendar and list, for you to delete.
 - **One phone.** Goals live on one phone. A second phone, or OS installed again, starts its own calendar and list, and the old ones are yours to delete.
 
-**The Goals tab is the only place for goals.** Every brief ranks against your open goals and names each by its wording. What OS added to Calendar and Reminders is left out of what briefs read there, so your own deadlines don't come back as signals. With no goals, items are scored by their own urgency.
+**Goals live in the Goals tab,** and in Apple's apps if you turn that on. Every brief ranks against your open goals and names each by its wording. What OS added to Calendar and Reminders is left out of what briefs read there, so your own deadlines don't come back as signals. With no goals, items are scored by their own urgency.
 
 **Goals from before.** Open goals from the Weekly Big 3 this week and last become open goals, with their commitments. Finished ones are under **delivered** and older ones under **earlier**, where you can pick them up again. Saved goals are still offered as one-tap picks for a new goal.
 
@@ -290,7 +293,7 @@ Everything you've saved is on the phone, so your briefs, updates, goals and sche
 
 ## Your data
 
-Settings → Your data → "Erase everything on this phone" removes your key, both models, goals, updates, briefs and schedules from the device, and cancels its reminders. It also removes the events and reminders OS added to Apple's apps, leaving the empty OS calendar and list, and tells you if it couldn't. Your tool connections stay in your Composio account. Manage those at [composio.dev](https://composio.dev). Access to Apple Calendar and Reminders stays until you turn it off in iOS Settings → Privacy & Security.
+Settings → Your data → "Erase everything on this phone" removes your key, both models, goals, updates, briefs and schedules from the device, and cancels its reminders. It also removes the events and reminders OS added to Apple's apps, leaving the OS calendar and list with anything you added there yourself, and tells you if it couldn't. Your tool connections stay in your Composio account. Manage those at [composio.dev](https://composio.dev). Access to Apple Calendar and Reminders stays until you turn it off in iOS Settings → Privacy & Security.
 
 ## Project layout
 

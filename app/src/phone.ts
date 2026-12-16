@@ -43,8 +43,8 @@ function appleItems(): PhoneSync {
     if (!item) throw new Error('Read it before changing it');
     return item;
   };
-  const toEvent = (e: Calendar.ExpoCalendarEvent): SyncEvent => ({ id: e.id, marker: e.url ?? null, title: e.title ?? '', notes: e.notes ?? '', day: dayOf(e.startDate) ?? '' });
-  const toReminder = (r: Calendar.ExpoCalendarReminder): SyncReminder => ({ id: r.id!, marker: r.url ?? null, title: r.title ?? '', due: dayOf(r.dueDate), done: Boolean(r.completed) });
+  const toEvent = (e: Calendar.ExpoCalendarEvent, inHome: boolean): SyncEvent => ({ id: e.id, inHome, repeats: Boolean(e.recurrenceRule), marker: e.url ?? null, title: e.title ?? '', notes: e.notes ?? '', day: dayOf(e.startDate) ?? '' });
+  const toReminder = (r: Calendar.ExpoCalendarReminder, inHome: boolean): SyncReminder => ({ id: r.id!, inHome, repeats: Boolean(r.recurrenceRule), marker: r.url ?? null, title: r.title ?? '', due: dayOf(r.dueDate), done: Boolean(r.completed) });
 
   return {
     async hasHome(source, id) {
@@ -73,6 +73,7 @@ function appleItems(): PhoneSync {
       const from = new Date(now.getFullYear() - YEARS_BACK, now.getMonth(), now.getDate());
       const to = new Date(now.getFullYear() + YEARS_AHEAD, now.getMonth(), now.getDate());
       const found = new Map(firstOfEach(await Calendar.listEvents([homeId], from, to)).map((e) => [e.id, e]));
+      const inHome = new Set(found.keys());
       if (ids.some((id) => !found.has(id))) {
         // Moved to another calendar, perhaps. Only then is everything looked through.
         const all = (await Calendar.getCalendars(Calendar.EntityTypes.EVENT)).filter((c) => c.allowsModifications).map((c) => c.id);
@@ -80,7 +81,7 @@ function appleItems(): PhoneSync {
       }
       events.clear();
       for (const [id, e] of found) events.set(id, e);
-      return [...found.values()].map(toEvent).filter((e) => e.day);
+      return [...found.values()].map((e) => toEvent(e, inHome.has(e.id))).filter((e) => e.day);
     },
 
     async reminders(homeId, ids) {
@@ -88,6 +89,7 @@ function appleItems(): PhoneSync {
       const home = lists.find((c) => c.id === homeId);
       const found = new Map<string, Calendar.ExpoCalendarReminder>();
       for (const r of home ? await home.listReminders(null, null) : []) if (r.id) found.set(r.id, r);
+      const inHome = new Set(found.keys());
       const lost = new Set<string>();
       for (const id of ids) {
         if (found.has(id)) continue;
@@ -102,7 +104,7 @@ function appleItems(): PhoneSync {
       if (lost.size) for (const list of lists) for (const r of list.id === homeId ? [] : await list.listReminders(null, null)) if (r.id && r.url?.startsWith('os://')) found.set(r.id, r);
       reminders.clear();
       for (const [id, r] of found) reminders.set(id, r);
-      return [...found.values()].map(toReminder);
+      return [...found.values()].map((r) => toReminder(r, inHome.has(r.id!)));
     },
 
     async createEvent(homeId, item) {
@@ -124,7 +126,7 @@ function appleItems(): PhoneSync {
         const days = Math.round((Date.parse(midnight(until)) - Date.parse(midnight(was))) / 86_400_000);
         dates = { startDate: movedTo(e.startDate, change.day), endDate: movedTo(e.endDate, addDays(change.day, days)) };
       }
-      await e.update({ ...(change.title === undefined ? null : { title: change.title }), ...(change.notes === undefined ? null : { notes: change.notes }), ...dates });
+      await e.update({ ...(change.marker === undefined ? null : { url: change.marker as string }), ...(change.title === undefined ? null : { title: change.title }), ...(change.notes === undefined ? null : { notes: change.notes }), ...dates });
     },
 
     async createReminder(homeId, item) {
@@ -141,7 +143,7 @@ function appleItems(): PhoneSync {
       const at = r.dueDate ? new Date(r.dueDate) : null;
       const timed = at !== null && at.getHours() + at.getMinutes() > 0;
       const due = !change.due ? null : timed ? { dueDate: movedTo(at, change.due), allDay: false } : { dueDate: midnight(change.due), allDay: true };
-      await r.update({ ...(change.title === undefined ? null : { title: change.title }), ...(change.done === undefined ? null : { completed: change.done }), ...due } as Parameters<typeof r.update>[0]);
+      await r.update({ ...(change.marker === undefined ? null : { url: change.marker as string }), ...(change.title === undefined ? null : { title: change.title }), ...(change.done === undefined ? null : { completed: change.done }), ...due } as Parameters<typeof r.update>[0]);
     },
 
     async remove(source, id) {

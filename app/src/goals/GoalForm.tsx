@@ -27,7 +27,7 @@ export function GoalForm({ api, goal, picks = [], onSaved, onCancel }: { api: Ap
   const friday = nextFriday(now);
   // Only what's been typed here, so a change that arrives from Apple's apps meanwhile isn't undone by saving.
   const [typed, setTyped] = useState<{ text?: string; who?: string; what?: string; by?: string }>({});
-  const { text, who, what, by } = { text: goal?.text ?? '', who: k?.who ?? '', what: k?.what ?? '', by: k?.by ?? friday, ...typed };
+  const { text, who, what, by } = { text: goal?.text ?? '', who: k?.who ?? '', what: k?.what ?? '', by: k?.by ?? (goal?.day && goal.day >= localDay(now) ? goal.day : friday), ...typed };
   const set = (change: typeof typed) => setTyped((t) => ({ ...t, ...change }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

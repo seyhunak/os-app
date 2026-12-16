@@ -58,8 +58,17 @@ export function firstOfEach<T extends { id: string }>(items: T[]): T[] {
   return items.filter((i) => !seen.has(i.id) && seen.add(i.id));
 }
 
-export interface SyncEvent {
+/** What a new item needs. The rest is only known once it's in Apple's app. */
+export type NewItem<T> = Omit<T, 'id' | 'inHome' | 'repeats'>;
+
+interface SyncItem {
   id: string;
+  /** In OS's own calendar or list, rather than moved to another. */
+  inHome: boolean;
+  repeats?: boolean;
+}
+
+export interface SyncEvent extends SyncItem {
   /** Its URL field. Only a matching marker makes an item OS's own. */
   marker: string | null;
   title: string;
@@ -68,8 +77,7 @@ export interface SyncEvent {
   day: string;
 }
 
-export interface SyncReminder {
-  id: string;
+export interface SyncReminder extends SyncItem {
   marker: string | null;
   title: string;
   /** The local day it's due, or null. */
@@ -85,11 +93,11 @@ export interface PhoneSync {
   /** Everything in OS's calendar, and these ids wherever they are now. Throws when it can't be read. */
   events(homeId: string, ids: string[]): Promise<SyncEvent[]>;
   reminders(homeId: string, ids: string[]): Promise<SyncReminder[]>;
-  createEvent(homeId: string, item: Omit<SyncEvent, 'id'>): Promise<string>;
+  createEvent(homeId: string, item: NewItem<SyncEvent>): Promise<string>;
   /** A new day keeps the event's time and length. */
-  updateEvent(id: string, change: Partial<Pick<SyncEvent, 'title' | 'notes' | 'day'>>): Promise<void>;
-  createReminder(homeId: string, item: Omit<SyncReminder, 'id'>): Promise<string>;
-  updateReminder(id: string, change: Partial<Pick<SyncReminder, 'title' | 'due' | 'done'>>): Promise<void>;
+  updateEvent(id: string, change: Partial<Pick<SyncEvent, 'title' | 'notes' | 'day' | 'marker'>>): Promise<void>;
+  createReminder(homeId: string, item: NewItem<SyncReminder>): Promise<string>;
+  updateReminder(id: string, change: Partial<Pick<SyncReminder, 'title' | 'due' | 'done' | 'marker'>>): Promise<void>;
   remove(source: PhoneSource, id: string): Promise<void>;
 }
 
