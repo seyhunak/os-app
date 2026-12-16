@@ -29,10 +29,13 @@ function openSql(): Sql {
   };
 }
 
+/** Never carried to another phone, not even by an encrypted backup. */
+const THIS_PHONE: SecureStore.SecureStoreOptions = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
+
 /** API keys stay in the iOS Keychain or Android Keystore, readable only by this app on this device. */
 const keychain: Secrets = {
   get: (key) => SecureStore.getItem(`os.secret.${key}`),
-  set: (key, value) => SecureStore.setItem(`os.secret.${key}`, value),
+  set: (key, value) => SecureStore.setItem(`os.secret.${key}`, value, THIS_PHONE),
   delete: (key) => void SecureStore.deleteItemAsync(`os.secret.${key}`),
 };
 
@@ -96,6 +99,16 @@ async function scheduleGoals(list: GoalReminder[]): Promise<void> {
   }
 }
 
+/** Saves the key again, since one from before keys were locked to this phone could still move to another. */
+function lockKey(): void {
+  try {
+    const key = keychain.get('composio');
+    if (key) keychain.set('composio', key);
+  } catch {
+    // The key still works as it was, and the next start tries again.
+  }
+}
+
 /** Moves the copy the app kept when it read from your Mac into this phone's store, then removes it. */
 async function migrate(store: Store): Promise<void> {
   try {
@@ -118,6 +131,7 @@ export function openOs(): Promise<Os> {
   os ??= (async () => {
     const store = new Store(openSql(), keychain);
     await migrate(store);
+    lockKey();
     // Whisper is gone: its speech models only take up space.
     try { const old = new Directory(Paths.document, 'whisper'); if (old.exists) old.delete(); } catch { /* left for next start */ }
     const instance = createOs({
