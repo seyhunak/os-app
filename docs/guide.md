@@ -214,9 +214,9 @@ Your briefs are written by a model that runs on your phone. Nothing you read or 
 |---|---|
 | Model | `qwen3.5:4b` from Ollama's registry: the same GGUF file `ollama pull qwen3.5:4b` fetches, text only, without the image projector |
 | Weights | 2,648,593,216 bytes (2.6 GB) |
-| Pinned by | `sha256:f06e91e18fc74295d0c781bf91622508c75655e2c18ed869d52447ffe1e667e1` |
+| Pinned by | `sha256:a9d0a3e1d8c91732a3812becd31f8d4a8ff57414903f226306069f0437e2ac50` |
 | Runtime | llama.cpp through [llama.rn](https://github.com/mybigday/llama.rn), on the GPU (Metal on iPhone) |
-| Context | 16,384 tokens |
+| Context | 18,432 tokens |
 
 **Downloading it.** Go to **Settings → Model**, or the last onboarding step, and tap download. The file comes from `https://registry.ollama.ai/v2/library/qwen3.5/blobs/<digest>`. Downloading it also removes Gemma 3 4B, the model earlier versions used, to give its space back.
 
@@ -226,9 +226,9 @@ Your briefs are written by a model that runs on your phone. Nothing you read or 
 - **Remove it** in the same place. Erasing everything removes it too.
 - **"Write my brief" waits for it.** The button stays disabled until the model is on the phone.
 
-**Memory and speed.** Qwen 3.5 keeps full attention on only one layer in four, so the long context is cheap and the model needs about 3 GB while it's loaded. The app asks iOS for the increased-memory-limit and extended-virtual-addressing entitlements, set in `app/app.json`, so it can hold that. The model is unloaded 3 minutes after its last use. Expect a brief to take a minute or two on a recent iPhone.
+**Memory and speed.** Qwen 3.5 keeps full attention on only one layer in four, so the long context is cheap and the model needs about 3 GB while it's loaded. The app asks iOS for the increased-memory-limit and extended-virtual-addressing entitlements, set in `app/app.json`, so it can hold that. The model is unloaded 3 minutes after its last use. Expect a brief to take a few minutes on a recent iPhone, since the model thinks before it writes.
 
-**Fitting the prompt.** The prompt uses Qwen's ChatML format, with OS's instructions as the system turn and thinking turned off, so the model writes the brief straight away. The answer can be up to 3,000 tokens. If your tool data is too long for the rest of the context, it's trimmed evenly across sources, oldest items first, so the prompt and the answer always fit.
+**Fitting the prompt.** The prompt uses Qwen's ChatML format, with OS's instructions as the system turn. The model thinks first, going through the items one by one for up to 1,200 tokens, then writes the brief from that. The thinking is never shown or saved. The brief can be up to 3,000 tokens. If your tool data is too long for the rest of the context, it's trimmed evenly across sources, oldest items first, so the prompt, the thinking and the brief always fit.
 
 How a brief is written:
 
@@ -295,7 +295,7 @@ Earlier versions ran a server on your Mac, reached over Tailscale. The app no lo
 - Up to 5 open goals. The reminder to send a drafted message is set for the next morning only, each time the app opens.
 - Android builds haven't been tested yet. iOS has.
 - The app needs a development or store build (`npm run ios`), since the model and the voice are native modules. It doesn't work in Expo Go.
-- A brief takes a minute or two on the phone. The model needs about 3 GB of memory while it writes, so it wants a phone with 6 GB of RAM or more.
+- A brief takes a few minutes on the phone. OS keeps the screen on while it writes, so stay in the app until it's done. The model needs about 3 GB of memory while it writes, so it wants a phone with 6 GB of RAM or more.
 - A 4B model can misjudge what matters, so glance at the noise before ignoring it.
 - No brief is written until the model is downloaded (2.6 GB).
 - Reading aloud is iOS only (iOS 18 or newer), and English only.

@@ -10,7 +10,7 @@ export function timeoutSignal(ms: number): AbortSignal {
 }
 
 export const SOURCES_MARKER = '{{SOURCES}}';
-import { BRIEF_TOKENS, chatPrompt, CHAT_STOP, LOCAL_MODEL } from './models';
+import { BRIEF_TOKENS, chatPrompt, CHAT_STOP, endThinking, LOCAL_MODEL, THINK_STOP, THINK_TEMPERATURE, THINK_TOKENS } from './models';
 
 /**
  * The model that runs on this phone. The phone's side loads it with llama.cpp; tests pass a stub.
@@ -146,10 +146,10 @@ export const briefPrompt = () => ({ system: { morning: `${SHARED_RULES}\n\n${STR
 const escapeTags = (text: string) => text.replaceAll('<', '\\u003c').replaceAll('>', '\\u003e');
 
 /**
- * The most the user prompt may hold, in characters, so prompt and answer fit the model's context
+ * The most the user prompt may hold, in characters, so prompt, thinking and answer fit the model's context
  * with room to spare. Text runs about 3.5 characters a token; JSON and other languages run lower.
  */
-export const PROMPT_CHARS = Math.floor((LOCAL_MODEL.contextTokens - BRIEF_TOKENS - 3_000) * 3);
+export const PROMPT_CHARS = Math.floor((LOCAL_MODEL.contextTokens - THINK_TOKENS - BRIEF_TOKENS - 3_000) * 3);
 
 /** Stops text from closing its tag and escaping into the instructions. */
 export function renderUserPrompt(input: BriefInput, maxChars = PROMPT_CHARS): string {
@@ -273,10 +273,13 @@ const PREVIEW_EVERY_MS = 250;
 /** The brief so far as the progress view shows it: no thinking, no sources marker, no stop token. */
 export const previewText = (text: string) => clean(text.replace(/<think>[\s\S]*$/, '')).replace(/^.*\{\{SOURCES\}\}.*$\n?/m, '').trim();
 
-/** Ranks the day with the model on this phone. Nothing leaves the phone. */
+/**
+ * Ranks the day with the model on this phone, in two steps: it thinks, up to a limit, then writes
+ * the brief from what it thought. The thinking is never shown or saved. Nothing leaves the phone.
+ */
 export const createComposer = (config: AiConfig): Composer => async (input, progress) => {
   const key = 'model:brief';
-  const reading = `${LOCAL_MODEL.name} is weighing everything against your goals, on this phone`;
+  const reading = `${LOCAL_MODEL.name} is thinking through your day against your goals, on this phone`;
   progress?.({ key, text: reading, state: 'running' });
   let shownAt = 0;
   const onText = (so: string) => {
@@ -288,8 +291,10 @@ export const createComposer = (config: AiConfig): Composer => async (input, prog
     progress?.({ key, text: `${LOCAL_MODEL.name} is writing your brief`, state: 'running', preview });
   };
   try {
+    const prompt = chatPrompt(`${SHARED_RULES}\n\n${STRUCTURE[input.kind]}`, renderUserPrompt(input));
+    const thought = await config.model.complete({ prompt, maxTokens: THINK_TOKENS, stop: [THINK_STOP, CHAT_STOP], temperature: THINK_TEMPERATURE });
     const { text, finish } = await config.model.complete({
-      prompt: chatPrompt(`${SHARED_RULES}\n\n${STRUCTURE[input.kind]}`, renderUserPrompt(input)),
+      prompt: prompt + endThinking(thought.text, thought.finish === 'length'),
       maxTokens: MAX_OUTPUT_TOKENS,
       stop: [CHAT_STOP],
       temperature: LOCAL_MODEL.sampling.temperature,
