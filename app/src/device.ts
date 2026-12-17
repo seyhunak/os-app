@@ -1,4 +1,5 @@
 import { Directory, Paths } from 'expo-file-system';
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
@@ -144,6 +145,11 @@ async function migrate(store: Store): Promise<void> {
   }
 }
 
+/** The model stops when the phone locks, and a brief can take longer than the phone waits to do that. */
+function keepScreenOn(on: boolean): void {
+  void (on ? activateKeepAwakeAsync('brief') : deactivateKeepAwake('brief')).catch(() => undefined);
+}
+
 let os: Promise<Os> | null = null;
 
 /** The one OS instance on this phone, created on first use. */
@@ -162,6 +168,7 @@ export function openOs(): Promise<Os> {
       onSchedulesChanged: (schedules) => void setReminders(schedules),
       onGoalsChanged: (list) => void setGoalReminders(list),
       onGlanceChanged: showGlance,
+      onWriting: keepScreenOn,
     });
     void setReminders(instance.listSchedules()).then(() => instance.syncGoalReminders());
     return instance;

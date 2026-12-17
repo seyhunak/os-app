@@ -28,6 +28,8 @@ export interface OsDeps {
   onGoalsChanged?(reminders: GoalReminder[]): void;
   /** Told whenever what a widget or Live Activity shows may have changed. */
   onGlanceChanged?(glance: Glance): void;
+  /** Told when a brief starts being written and when it stops, whether or not it worked. */
+  onWriting?(writing: boolean): void;
   now?(): Date;
 }
 
@@ -37,6 +39,8 @@ export interface Glance {
   goals: Goal[];
   /** The goal whose deadline is on the Lock Screen, or null. */
   live: Goal | null;
+  /** That same goal once it's delivered, so the Lock Screen can say so before it goes. */
+  delivered: Goal | null;
 }
 
 /** Who reads a brief aloud. Saved on this phone. */
@@ -153,6 +157,7 @@ export function createOs(deps: OsDeps) {
       const config = aiConfig();
       return config ? (deps.createComposer ? deps.createComposer(config) : createComposer(config)) : null;
     },
+    ...(deps.onWriting ? { onWriting: deps.onWriting } : {}),
     now,
   });
 
@@ -161,13 +166,21 @@ export function createOs(deps: OsDeps) {
     return { phononVoice: isPhononVoice(phonon) ? phonon : DEFAULT_PHONON_VOICE };
   };
 
-  /** The goal on the Lock Screen, as long as it's open and someone expects it. */
-  const liveGoal = (): Goal | null => {
+  /** The goal last put on the Lock Screen. `liveGoal` is that one while it's still open. */
+  const chosenGoal = (): Goal | null => {
     const id = Number(store.getSetting('live_goal') ?? 0);
     const goal = id ? store.getGoal(id) : null;
-    return goal && goal.commitment && !goal.deliveredAt && !goal.shelved ? goal : null;
+    return goal?.commitment ? goal : null;
   };
-  const glanceChanged = () => deps.onGlanceChanged?.({ brief: store.latestBrief(), goals: store.openGoals(), live: liveGoal() });
+  const liveGoal = (): Goal | null => {
+    const goal = chosenGoal();
+    return goal && !goal.deliveredAt && !goal.shelved ? goal : null;
+  };
+  const deliveredGoal = (): Goal | null => {
+    const goal = chosenGoal();
+    return goal?.deliveredAt ? goal : null;
+  };
+  const glanceChanged = () => deps.onGlanceChanged?.({ brief: store.latestBrief(), goals: store.openGoals(), live: liveGoal(), delivered: deliveredGoal() });
   const remindersChanged = () => {
     deps.onGoalsChanged?.(goalReminders(store.openGoals(), now()));
     glanceChanged();

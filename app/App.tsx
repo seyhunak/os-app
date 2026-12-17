@@ -4,7 +4,7 @@ import { GeistMono_400Regular, GeistMono_500Medium } from '@expo-google-fonts/ge
 import { useFonts } from 'expo-font';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, AppState, Platform, Pressable, Text, View } from 'react-native';
+import { Alert, AppState, Linking, Platform, Pressable, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Notifications from 'expo-notifications';
 import * as Sharing from 'expo-sharing';
@@ -12,6 +12,7 @@ import { OSInbox } from './modules/inbox';
 import type { Api, Status } from './src/api';
 import { deliveredIn, openOs } from './src/device';
 import { backgroundSupported, scheduleBackground } from './src/background';
+import { GOALS_URL } from './src/glance';
 import { sharedText } from './src/incoming';
 import { RefreshContext, type RefreshState } from './src/refresh';
 import { ComposioScreen, FirstBriefScreen, isOnboarded, ToolsScreen } from './src/screens/Onboarding';
@@ -184,7 +185,12 @@ function Root() {
       if (response.notification.request.content.data?.goals === true) setTab('goals');
       else void runDue();
     });
+    /** A tap on the Live Activity opens Goals. */
+    const openLink = (url: string | null | undefined) => { if (url === GOALS_URL) setTab('goals'); };
+    void Linking.getInitialURL().then(openLink, () => undefined);
+    const linked = Linking.addEventListener('url', ({ url }) => openLink(url));
     return () => {
+      linked.remove();
       asked?.remove();
       appState.remove();
       tapped.remove();

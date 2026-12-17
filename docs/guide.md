@@ -114,7 +114,7 @@ What you say waits on the phone until OS next runs, then goes into your ledger w
 
 **Widget.** **Today**, in small and medium for the Home Screen, and two sizes for the Lock Screen. It shows your top signal and the nearest promise with the days left. It changes at midnight on its own, and asks you to open OS once the brief is from an earlier day. If you hide Lock Screen content while the phone is locked, its text is hidden too.
 
-**Live Activity.** On a goal due today or tomorrow, tap **show on lock screen**. The promise stays on the Lock Screen and in the Dynamic Island, with how much you've delivered and what's next. It's one goal at a time, and iOS ends it after 8 hours.
+**Live Activity.** On a goal due today or tomorrow, tap **show on lock screen**. The promise stays on the Lock Screen and in the Dynamic Island, with when it's due, how much is ready and what's next. "Due tomorrow" becomes "Due today" at midnight, even with OS closed. Tap it to open **Goals**. Once you mark the goal delivered, it says so for 10 minutes and then goes. It's one goal at a time, and iOS ends it after 8 hours.
 
 **Plan the day.** Under today's newest brief, **Plan the top 3 signals** puts them in Apple Calendar: an hour for a critical signal, half an hour for the rest, in time that's free between 9:00 and 21:00. When today has no room, it uses tomorrow, and a night brief always plans the day ahead.
 
