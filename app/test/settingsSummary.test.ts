@@ -10,7 +10,8 @@ describe('settings sections', () => {
 
   it('collapses the model once it is on the phone, and names its size until then', () => {
     const model = { id: 'qwen3.5:4b', name: 'Qwen 3.5 4B', bytes: 2_648_593_216 };
-    assert.deepEqual(modelState({ model: { ...model, installed: true } }), { configured: true, summary: 'Qwen 3.5 4B · on this phone' });
-    assert.deepEqual(modelState({ model: { ...model, installed: false } }), { configured: false, summary: 'Qwen 3.5 4B to download · 2.6 GB' });
+    assert.deepEqual(modelState({ thinking: true, model: { ...model, installed: true } }), { configured: true, summary: 'Qwen 3.5 4B · thinking on' });
+    assert.equal(modelState({ thinking: false, model: { ...model, installed: true } }).summary, 'Qwen 3.5 4B · thinking off');
+    assert.deepEqual(modelState({ thinking: true, model: { ...model, installed: false } }), { configured: false, summary: 'Qwen 3.5 4B to download · 2.6 GB' });
   });
 });

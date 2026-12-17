@@ -16,12 +16,19 @@ export interface WidgetFrame {
   late: boolean;
 }
 
-/** What the Live Activity shows. No "days left": it can't change on its own at midnight. */
+/**
+ * What the Live Activity shows. It can't count the days itself, but iOS tells it once its content is
+ * stale. That's set to midnight, so it carries the words for today and for tomorrow.
+ */
 export interface DeadlineFrame {
   promise: string;
-  by: string;
-  /** Who it's for, short enough for the Dynamic Island. */
-  who: string;
+  /** When it's due, such as "Due today", and the same from midnight on. */
+  when: string;
+  whenNext: string;
+  /** The same in a word or two, for the Dynamic Island. */
+  short: string;
+  shortNext: string;
+  delivered: boolean;
   done: number;
   total: number;
   /** The next thing to deliver, or empty when everything is ticked. */
@@ -62,12 +69,33 @@ export function widgetTimeline(brief: Brief | null, goals: Goal[], now: Date): A
   });
 }
 
-export function deadlineFrame(goal: Goal): DeadlineFrame | null {
+/** Opens the app on Goals. What a tap on the Live Activity does. */
+export const GOALS_URL = 'os://goals';
+
+/** The next midnight, when "Due tomorrow" stops being true. */
+export const nextMidnight = (now: Date) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+
+function dueWords(by: string, at: Date): { when: string; short: string } {
+  const n = daysLeft(by, at);
+  if (n === 0) return { when: 'Due today', short: 'today' };
+  if (n === 1) return { when: 'Due tomorrow', short: 'tomorrow' };
+  if (n === -1) return { when: 'Was due yesterday', short: 'late' };
+  return n > 0 ? { when: `Due ${shortDay(by)}`, short: `${n} days` } : { when: `Was due ${shortDay(by)}`, short: 'late' };
+}
+
+export function deadlineFrame(goal: Goal, now: Date): DeadlineFrame | null {
   const c = goal.commitment;
   if (!c) return null;
   const items = goal.deliverables.filter((d) => !d.hidden);
   const open = items.filter((d) => !d.doneAt);
-  return { promise: promise(c.what, c.who), by: shortDay(c.by), who: c.who, done: items.length - open.length, total: items.length, next: open[0]?.text ?? '' };
+  const base = { promise: promise(c.what, c.who), delivered: Boolean(goal.deliveredAt), done: items.length - open.length, total: items.length };
+  if (goal.deliveredAt) {
+    const when = `Delivered to ${c.who}`;
+    return { ...base, when, whenNext: when, short: 'done', shortNext: 'done', next: '' };
+  }
+  const today = dueWords(c.by, now);
+  const tomorrow = dueWords(c.by, nextMidnight(now));
+  return { ...base, when: today.when, whenNext: tomorrow.when, short: today.short, shortNext: tomorrow.short, next: open[0]?.text ?? '' };
 }
 
 /** iOS keeps a Live Activity for up to 8 hours, so it's only offered for a deadline today or tomorrow. */

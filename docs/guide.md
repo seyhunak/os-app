@@ -114,7 +114,7 @@ What you say waits on the phone until OS next runs, then goes into your ledger w
 
 **Widget.** **Today**, in small and medium for the Home Screen, and two sizes for the Lock Screen. It shows your top signal and the nearest promise with the days left. It changes at midnight on its own, and asks you to open OS once the brief is from an earlier day. If you hide Lock Screen content while the phone is locked, its text is hidden too.
 
-**Live Activity.** On a goal due today or tomorrow, tap **show on lock screen**. The promise stays on the Lock Screen and in the Dynamic Island, with how much you've delivered and what's next. It's one goal at a time, and iOS ends it after 8 hours.
+**Live Activity.** On a goal due today or tomorrow, tap **show on lock screen**. The promise stays on the Lock Screen and in the Dynamic Island, with when it's due, how much is ready and what's next. "Due tomorrow" becomes "Due today" at midnight, even with OS closed. Tap it to open **Goals**. Once you mark the goal delivered, it says so for 10 minutes and then goes. It's one goal at a time, and iOS ends it after 8 hours.
 
 **Plan the day.** Under today's newest brief, **Plan the top 3 signals** puts them in Apple Calendar: an hour for a critical signal, half an hour for the rest, in time that's free between 9:00 and 21:00. When today has no room, it uses tomorrow, and a night brief always plans the day ahead.
 
@@ -214,9 +214,9 @@ Your briefs are written by a model that runs on your phone. Nothing you read or 
 |---|---|
 | Model | `qwen3.5:4b` from Ollama's registry: the same GGUF file `ollama pull qwen3.5:4b` fetches, text only, without the image projector |
 | Weights | 2,648,593,216 bytes (2.6 GB) |
-| Pinned by | `sha256:f06e91e18fc74295d0c781bf91622508c75655e2c18ed869d52447ffe1e667e1` |
+| Pinned by | `sha256:a9d0a3e1d8c91732a3812becd31f8d4a8ff57414903f226306069f0437e2ac50` |
 | Runtime | llama.cpp through [llama.rn](https://github.com/mybigday/llama.rn), on the GPU (Metal on iPhone) |
-| Context | 16,384 tokens |
+| Context | 18,432 tokens |
 
 **Downloading it.** Go to **Settings → Model**, or the last onboarding step, and tap download. The file comes from `https://registry.ollama.ai/v2/library/qwen3.5/blobs/<digest>`. Downloading it also removes Gemma 3 4B, the model earlier versions used, to give its space back.
 
@@ -226,9 +226,9 @@ Your briefs are written by a model that runs on your phone. Nothing you read or 
 - **Remove it** in the same place. Erasing everything removes it too.
 - **"Write my brief" waits for it.** The button stays disabled until the model is on the phone.
 
-**Memory and speed.** Qwen 3.5 keeps full attention on only one layer in four, so the long context is cheap and the model needs about 3 GB while it's loaded. The app asks iOS for the increased-memory-limit and extended-virtual-addressing entitlements, set in `app/app.json`, so it can hold that. The model is unloaded 3 minutes after its last use. Expect a brief to take a minute or two on a recent iPhone.
+**Memory and speed.** Qwen 3.5 keeps full attention on only one layer in four, so the long context is cheap and the model needs about 3 GB while it's loaded. The app asks iOS for the increased-memory-limit and extended-virtual-addressing entitlements, set in `app/app.json`, so it can hold that. The model is unloaded 3 minutes after its last use. Expect a brief to take a few minutes on a recent iPhone, since the model thinks before it writes.
 
-**Fitting the prompt.** The prompt uses Qwen's ChatML format, with OS's instructions as the system turn and thinking turned off, so the model writes the brief straight away. The answer can be up to 3,000 tokens. If your tool data is too long for the rest of the context, it's trimmed evenly across sources, oldest items first, so the prompt and the answer always fit.
+**Fitting the prompt.** The prompt uses Qwen's ChatML format, with OS's instructions as the system turn. The model thinks first, going through the items one by one for up to 1,200 tokens, then writes the brief from that. The thinking is never shown or saved. You can turn it off in **Settings → Model**. The brief can be up to 3,000 tokens. If your tool data is too long for the rest of the context, it's trimmed evenly across sources, oldest items first, so the prompt, the thinking and the brief always fit.
 
 How a brief is written:
 
@@ -254,7 +254,7 @@ There's no dictation. Type your updates and goals, or use your keyboard's own di
 
 - **Tools:** collapses to how many tools you've selected, and starts open when none are. Tap it to expand. Inside, tools are grouped by category, with the categories and the tools in each listed A to Z. Each category shows how many of its tools you've selected, such as "code 2/5". **Apple** comes first, with Apple Calendar and Apple Reminders, the tools read on the iPhone itself: tick one and allow access when iOS asks. If you said no, its card offers **Open Settings**, since iOS only asks once. Tick any other tool to use it, and connect it through Composio if it isn't connected yet. The Apple group appears on iPhone only.
 - **Keys:** your Composio API key, kept in the phone's Keychain or Keystore. Once set, the section collapses to "Composio connected".
-- **Model:** downloads Qwen 3.5 4B, the model that writes your briefs, and shows its progress. You can remove it here too. Until it's on the phone the section starts open; then it collapses to "Qwen 3.5 4B · on this phone". See [The AI model](#the-ai-model).
+- **Model:** downloads Qwen 3.5 4B, the model that writes your briefs, and shows its progress. You can remove it here too. Until it's on the phone the section starts open; then it collapses to "Qwen 3.5 4B · thinking on". **Think before writing** is on to start with: briefs take longer, and the model is often better at telling signal from noise. Turn it off for faster briefs. It takes effect from the next one. See [The AI model](#the-ai-model).
 - **Voice:** downloads Phonon, the voice that reads briefs aloud, and picks one of its 13 voices. See [Voice](#voice). Collapses to the voice, such as "Phonon · Phonon".
 - **Background:** on an iPhone, lets OS read your tools while it's closed. Off by default. See [On your iPhone](#on-your-iphone).
 - **Your data:** what the app stores, and the button that erases it. See [Your data](#your-data).
@@ -295,7 +295,7 @@ Earlier versions ran a server on your Mac, reached over Tailscale. The app no lo
 - Up to 5 open goals. The reminder to send a drafted message is set for the next morning only, each time the app opens.
 - Android builds haven't been tested yet. iOS has.
 - The app needs a development or store build (`npm run ios`), since the model and the voice are native modules. It doesn't work in Expo Go.
-- A brief takes a minute or two on the phone. The model needs about 3 GB of memory while it writes, so it wants a phone with 6 GB of RAM or more.
+- A brief takes a few minutes on the phone. OS keeps the screen on while it writes, so stay in the app until it's done. The model needs about 3 GB of memory while it writes, so it wants a phone with 6 GB of RAM or more.
 - A 4B model can misjudge what matters, so glance at the noise before ignoring it.
 - No brief is written until the model is downloaded (2.6 GB).
 - Reading aloud is iOS only (iOS 18 or newer), and English only.

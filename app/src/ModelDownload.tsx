@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Text, View } from 'react-native';
 import { gigabytes, LOCAL_MODEL } from './core/models';
 import { deleteLocalModel, hasLocalModel, startDownload, subscribeDownload } from './llm';
@@ -6,9 +6,9 @@ import { Button, ErrorNote, F, useColors } from './ui';
 
 /**
  * Downloads the model that writes briefs, or removes it. `onChanged` runs when it's ready or gone,
- * so the app can read its status again.
+ * so the app can read its status again. `children` are its options, shown once it's on the phone.
  */
-export function ModelDownload({ onChanged }: { onChanged(): void }) {
+export function ModelDownload({ onChanged, children }: { onChanged(): void; children?: ReactNode }) {
   const c = useColors();
   const [state, setState] = useState<{ progress: number | null; error: string | null }>({ progress: null, error: null });
   const [ready, setReady] = useState(hasLocalModel);
@@ -27,7 +27,7 @@ export function ModelDownload({ onChanged }: { onChanged(): void }) {
   const help = { color: c.muted, fontFamily: F.sans, fontSize: 13, lineHeight: 19 } as const;
   const { progress } = state;
   return (
-    <View style={{ gap: 8 }}>
+    <View style={{ gap: 12 }}>
       {progress !== null ? (
         <>
           <Text accessibilityLiveRegion="polite" style={{ color: c.text, fontFamily: F.mono, fontSize: 13 }}>
@@ -40,7 +40,8 @@ export function ModelDownload({ onChanged }: { onChanged(): void }) {
         </>
       ) : ready ? (
         <>
-          <Text style={help}>{`${LOCAL_MODEL.name} is on this phone and writes every brief here. Nothing you read or write is sent to an AI service, and it works offline.`}</Text>
+          <Text style={help}>{`${LOCAL_MODEL.name} is on this phone, takes ${gigabytes(LOCAL_MODEL.bytes)} and writes every brief here. Nothing you read or write is sent to an AI service, and it works offline.`}</Text>
+          {children}
           <Button label={`Remove ${LOCAL_MODEL.name}`} variant="secondary" onPress={() => void remove()} />
         </>
       ) : (

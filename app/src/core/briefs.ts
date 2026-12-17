@@ -23,6 +23,8 @@ export interface BriefDeps {
   syncTimeoutMs?: number;
   /** Starts loading the model, or returns null when there's none to load. */
   warm?(): Promise<void> | null;
+  /** Told when a brief starts being written and when it stops, so the phone can keep its screen on. */
+  onWriting?(writing: boolean): void;
   now?(): Date;
 }
 
@@ -118,7 +120,24 @@ export class BriefService {
     }
   }
 
-  private async run({ kind, trigger, timezone, refresh, onProgress }: GenerateOptions): Promise<Brief> {
+  private async run(options: GenerateOptions): Promise<Brief> {
+    this.writing(true);
+    try {
+      return await this.write(options);
+    } finally {
+      this.writing(false);
+    }
+  }
+
+  private writing(on: boolean): void {
+    try {
+      this.deps.onWriting?.(on);
+    } catch {
+      // A screen that may turn off never stops a brief.
+    }
+  }
+
+  private async write({ kind, trigger, timezone, refresh, onProgress }: GenerateOptions): Promise<Brief> {
     const { store } = this.deps;
     const progress: OnProgress = (step) => {
       try {

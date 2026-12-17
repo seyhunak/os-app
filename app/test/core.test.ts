@@ -9,7 +9,7 @@ import {
 import type { Kind, Store } from '../src/core/db';
 import { createOs, OsError, type ScheduleInput } from '../src/core/os';
 import { redact } from '../src/core/redact';
-import { BRIEF_TOKENS, chatPrompt, LOCAL_MODEL, modelUrl } from '../src/core/models';
+import { BRIEF_TOKENS, chatPrompt, endThinking, LOCAL_MODEL, modelUrl, THINK_OPENING, THINK_TOKENS } from '../src/core/models';
 import { memoryStore } from './helpers';
 
 const NOW = new Date('2026-11-06T06:00:00Z');
@@ -139,14 +139,53 @@ describe('the model on this phone', () => {
     assert.match(brief.markdown, /# Good morning/);
   });
 
-  it("writes the prompt in Qwen's ChatML format, with thinking turned off", async () => {
+  it("writes the prompt in Qwen's ChatML format, and opens it with thinking", async () => {
     const model = stubModel('# Good morning\n\nBody');
     const steps: ProgressStep[] = [];
     const text = await createComposer({ model })(input, (s) => steps.push(s));
     assert.equal(text, '# Good morning\n\nBody');
-    assert.match(model.prompts[0]!, /^<\|im_start\|>system\nYou write a personal operating brief[\s\S]*<\|im_end\|>\n<\|im_start\|>user\n[\s\S]*<source_data>[\s\S]*<\|im_end\|>\n<\|im_start\|>assistant\n<think>\n\n<\/think>\n\n$/);
-    assert.deepEqual(steps.map((s) => `${s.state}: ${s.text}`), ['running: Qwen 3.5 4B is weighing everything against your goals, on this phone', 'done: Qwen 3.5 4B ranked your day and wrote the brief']);
-    assert.equal(chatPrompt(' sys ', ' hi '), '<|im_start|>system\nsys<|im_end|>\n<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n');
+    assert.match(model.prompts[0]!, /^<\|im_start\|>system\nYou write a personal operating brief[\s\S]*<\|im_end\|>\n<\|im_start\|>user\n[\s\S]*<source_data>[\s\S]*<\|im_end\|>\n<\|im_start\|>assistant\n<think>\nI know the rules[\s\S]*\n1\.$/);
+    assert.deepEqual(steps.map((s) => `${s.state}: ${s.text}`), ['running: Qwen 3.5 4B is thinking through your day against your goals, on this phone', 'done: Qwen 3.5 4B ranked your day and wrote the brief']);
+    assert.equal(chatPrompt(' sys ', ' hi '), '<|im_start|>system\nsys<|im_end|>\n<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\n<think>\n' + THINK_OPENING);
+  });
+
+  it('thinks first, up to a limit, then writes from what it thought', async () => {
+    type Request = Parameters<LocalModel['complete']>[0];
+    const asked: Request[] = [];
+    let room: 'stop' | 'length' = 'stop';
+    const model: LocalModel = {
+      complete: async (request) => {
+        asked.push(request);
+        return asked.length % 2 ? { text: 'Ana waits for the demo.', finish: room } : { text: '# Good morning', finish: 'stop' };
+      },
+    };
+    const steps: ProgressStep[] = [];
+    assert.equal(await createComposer({ model })(input, (s) => steps.push(s)), '# Good morning');
+    assert.equal(asked[0]!.maxTokens, THINK_TOKENS);
+    assert.ok(asked[0]!.stop.includes('</think>'));
+    // The second prompt starts with the first, so the phone doesn't read it all again.
+    assert.equal(asked[1]!.prompt, `${asked[0]!.prompt}Ana waits for the demo.\n</think>\n\n`);
+    assert.equal(asked[1]!.maxTokens, BRIEF_TOKENS);
+    assert.ok(!JSON.stringify(steps).includes('Ana waits'));
+    room = 'length';
+    await createComposer({ model })(input);
+    assert.equal(asked[3]!.prompt, asked[2]!.prompt + endThinking('Ana waits for the demo.', true));
+    assert.match(asked[3]!.prompt, /I will write the brief now\.\n<\/think>\n\n$/);
+  });
+
+  it('writes straight away once thinking is turned off, and thinks again when it is back on', async () => {
+    const { os } = setup();
+    const model = stubModel(`# Good morning\n${SOURCES_MARKER}`);
+    const own = createOs({ store: newStore(), createGateway: () => fakeGateway().gateway, now: () => NOW, localModel: () => model });
+    assert.equal((await os.status()).thinking, true);
+    await own.setThinking(false);
+    assert.equal((await own.status()).thinking, false);
+    await own.generateBrief('morning');
+    assert.equal(model.prompts.length, 1);
+    assert.ok(model.prompts[0]!.endsWith('assistant\n<think>\n\n</think>\n\n'));
+    await own.setThinking(true);
+    await own.generateBrief('evening');
+    assert.equal(model.prompts.length, 3);
   });
 
   it('shows the brief as it is written, without the sources marker', async () => {
@@ -174,7 +213,7 @@ describe('the model on this phone', () => {
     const os = createOs({ store, createGateway: () => fakeGateway().gateway, now: () => NOW, localModel: () => model });
     const steps: ProgressStep[] = [];
     await os.generateBrief('morning', false, (s) => steps.push(s));
-    assert.deepEqual(order, ['warm', 'complete']);
+    assert.deepEqual(order, ['warm', 'complete', 'complete']);
     const load = steps.filter((s) => s.key === 'model:load').map((s) => s.state);
     assert.deepEqual(load, ['running', 'done']);
     assert.ok(steps.findIndex((s) => s.key === 'model:load') < steps.findIndex((s) => s.key === 'goals'));

@@ -5,7 +5,7 @@ import type { Brief } from '../src/core/db';
 import { draftSubject } from '../src/core/commit';
 import { createOs, type Glance } from '../src/core/os';
 import type { PhoneData } from '../src/core/phone';
-import { canGoLive, deadlineFrame, widgetFrame, widgetTimeline } from '../src/glance';
+import { canGoLive, deadlineFrame, nextMidnight, widgetFrame, widgetTimeline } from '../src/glance';
 import { sharedText, withDraft } from '../src/incoming';
 import { memoryStore, stubModel } from './helpers';
 
@@ -20,7 +20,7 @@ const BRIEF = `# Good morning
 ### Left Out
 Nothing left out.`;
 
-function setup(now = WED, over: { execute?: ComposioGateway['execute']; phone?: PhoneData } = {}) {
+function setup(now = WED, over: { execute?: ComposioGateway['execute']; phone?: PhoneData; onWriting?: (on: boolean) => void } = {}) {
   const clock = { now };
   const store = memoryStore();
   store.setSecret('composio', 'ak_test');
@@ -33,7 +33,7 @@ function setup(now = WED, over: { execute?: ComposioGateway['execute']; phone?: 
     listActiveAccounts: async () => [{ id: 'ca_1', toolkit: 'gmail', label: 'gmail' }],
     execute: over.execute ?? (async (slug: string) => { calls.push(slug); return { messages: [] }; }),
   } as unknown as ComposioGateway;
-  const os = createOs({ store, createGateway: () => gateway, localModel: () => model, now: () => clock.now, onGlanceChanged: (g) => glances.push(g), ...(over.phone ? { phone: over.phone } : {}) });
+  const os = createOs({ store, createGateway: () => gateway, localModel: () => model, now: () => clock.now, onGlanceChanged: (g) => glances.push(g), ...(over.phone ? { phone: over.phone } : {}), ...(over.onWriting ? { onWriting: over.onWriting } : {}) });
   return { os, store, clock, glances, calls, model };
 }
 
@@ -128,7 +128,7 @@ describe('the widget', () => {
     await os.saveGoal(SHIP);
     assert.equal(glances.at(-1)!.goals.length, 1);
     await os.eraseEverything();
-    assert.deepEqual(glances.at(-1), { brief: null, goals: [], live: null });
+    assert.deepEqual(glances.at(-1), { brief: null, goals: [], live: null, delivered: null });
   });
 });
 
@@ -138,12 +138,28 @@ describe('a deadline on the Lock Screen', () => {
     const g = await os.saveGoal(SHIP);
     assert.equal((await os.setLiveGoal(g.id)).live, g.id);
     const d = (await os.addDeliverable(g.id, 'Record the walkthrough')).deliverables[0]!;
-    assert.deepEqual(deadlineFrame(glances.at(-1)!.live!), { promise: 'Show Ana a working demo', by: 'Fri 18 Dec', who: 'Ana', done: 0, total: 1, next: 'Record the walkthrough' });
+    assert.deepEqual(deadlineFrame(glances.at(-1)!.live!, at(17, 12)), { promise: 'Show Ana a working demo', when: 'Due tomorrow', whenNext: 'Due today', short: 'tomorrow', shortNext: 'today', delivered: false, done: 0, total: 1, next: 'Record the walkthrough' });
     await os.setDeliverableDone(d.id, true);
-    assert.equal(deadlineFrame(glances.at(-1)!.live!)!.next, '');
+    assert.equal(deadlineFrame(glances.at(-1)!.live!, WED)!.next, '');
     await os.setDelivered(g.id, true);
     assert.equal(glances.at(-1)!.live, null);
     assert.equal((await os.goals()).live, null);
+    const ending = deadlineFrame(glances.at(-1)!.delivered!, WED)!;
+    assert.equal(ending.delivered, true);
+    assert.equal(ending.when, 'Delivered to Ana');
+    await os.setDelivered(g.id, false);
+    assert.equal(glances.at(-1)!.delivered, null);
+    assert.equal(glances.at(-1)!.live!.id, g.id);
+  });
+
+  it('says when it is due, and what that becomes at midnight', async () => {
+    const { os } = setup();
+    const g = await os.saveGoal(SHIP);
+    const words = (day: number, hour: number) => { const f = deadlineFrame(g, at(day, hour))!; return [f.when, f.whenNext, f.short, f.shortNext]; };
+    assert.deepEqual(words(16, 23), ['Due Fri 18 Dec', 'Due tomorrow', '2 days', 'tomorrow']);
+    assert.deepEqual(words(18, 0), ['Due today', 'Was due yesterday', 'today', 'late']);
+    assert.deepEqual(words(19, 9), ['Was due yesterday', 'Was due Fri 18 Dec', 'late', 'late']);
+    assert.deepEqual(nextMidnight(at(31, 23)), new Date(2027, 0, 1));
   });
 
   it('goes when its goal is deleted', async () => {
@@ -152,12 +168,38 @@ describe('a deadline on the Lock Screen', () => {
     await os.setLiveGoal(g.id);
     await os.deleteGoal(g.id);
     assert.equal(glances.at(-1)!.live, null);
+    assert.equal(glances.at(-1)!.delivered, null);
   });
 
   it('is offered only for today and tomorrow', async () => {
     const { os } = setup();
     const g = await os.saveGoal(SHIP);
     assert.deepEqual([16, 17, 18, 19].map((day) => canGoLive(g, at(day, 12))), [false, true, true, false]);
+  });
+});
+
+describe('keeping the screen on', () => {
+  it('lasts while a brief is written, and ends when one fails', async () => {
+    const seen: boolean[] = [];
+    const { os, model } = setup(at(16, 9), { onWriting: (on) => seen.push(on) });
+    await os.generateBrief('morning');
+    assert.deepEqual(seen, [true, false]);
+    model.complete = async () => { throw new Error('The phone ran out of memory'); };
+    await assert.rejects(os.generateBrief('morning'));
+    assert.deepEqual(seen, [true, false, true, false]);
+  });
+
+  it('leaves the screen alone when tools are read in the background', async () => {
+    const seen: boolean[] = [];
+    const { os } = setup(at(16, 6), { onWriting: (on) => seen.push(on) });
+    await os.setBackgroundRefresh(true);
+    await os.prefetch();
+    assert.deepEqual(seen, []);
+  });
+
+  it('never stops a brief', async () => {
+    const { os } = setup(at(16, 9), { onWriting: () => { throw new Error('no screen'); } });
+    assert.ok((await os.generateBrief('morning')).id);
   });
 });
 

@@ -77,7 +77,7 @@ OS does the sorting on your phone:
 1. **Connect.** Paste your Composio API key once, then choose your tools. You sign in to each one through Composio, so OS never sees those passwords.
 2. **Download the model.** Once, 2.6 GB.
 3. **Add a goal.** OS suggests a promise that fits it and drafts the message. You send it.
-4. **Read your brief.** It takes a minute or two to write on a recent iPhone.
+4. **Read your brief.** It takes a few minutes to write on a recent iPhone.
 5. **Act on it.** Plan the signals, deliver, and log what you did. The next brief starts from there.
 
 ```

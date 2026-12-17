@@ -7,6 +7,8 @@ export interface Status {
   composioHint: string | null;
   /** The model that writes briefs, on this phone, and whether it's downloaded. */
   model: { id: string; name: string; bytes: number; installed: boolean };
+  /** Whether it thinks before it writes a brief. */
+  thinking: boolean;
   timezone: string | null;
   /** Who reads a brief aloud. */
   voice?: VoiceSettings;
