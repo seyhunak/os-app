@@ -57,12 +57,13 @@ export const THINK_OPENING = `I know the rules, so I go straight to the items in
 
 /**
  * Qwen's chat format, ChatML, with the answer opened inside a think block: the model weighs the
- * day there first. `endThinking` then closes the block, and the brief follows it.
+ * day there first. `endThinking` then closes the block, and the brief follows it. With thinking off
+ * the block is already closed and empty, which is how Qwen's own template does it.
  */
 export const CHAT_STOP = '<|im_end|>';
-export function chatPrompt(system: string, user: string): string {
-  return `<|im_start|>system\n${system.trim()}${CHAT_STOP}\n<|im_start|>user\n${user.trim()}${CHAT_STOP}\n<|im_start|>assistant\n<think>\n${THINK_OPENING}`;
-}
 export const THINK_STOP = '</think>';
+export function chatPrompt(system: string, user: string, think = true): string {
+  return `<|im_start|>system\n${system.trim()}${CHAT_STOP}\n<|im_start|>user\n${user.trim()}${CHAT_STOP}\n<|im_start|>assistant\n${think ? `<think>\n${THINK_OPENING}` : `<think>\n\n${THINK_STOP}\n\n`}`;
+}
 /** What goes after `chatPrompt` so the brief comes next. `cut` is true when the thinking ran out of room. */
 export const endThinking = (thought: string, cut: boolean) => `${thought}${cut ? '\n\nThat is enough to go on. I will write the brief now.' : ''}\n${THINK_STOP}\n\n`;

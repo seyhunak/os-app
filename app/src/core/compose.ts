@@ -24,6 +24,8 @@ export interface LocalModel {
 }
 export interface AiConfig {
   model: LocalModel;
+  /** Whether the model thinks before it writes: slower, and it often ranks better. On unless it's turned off. */
+  thinking?: boolean;
 }
 const MAX_OUTPUT_TOKENS = BRIEF_TOKENS;
 
@@ -275,11 +277,12 @@ export const previewText = (text: string) => clean(text.replace(/<think>[\s\S]*$
 
 /**
  * Ranks the day with the model on this phone, in two steps: it thinks, up to a limit, then writes
- * the brief from what it thought. The thinking is never shown or saved. Nothing leaves the phone.
+ * the brief from what it thought. With thinking off it only writes. The thinking is never shown or saved. Nothing leaves the phone.
  */
 export const createComposer = (config: AiConfig): Composer => async (input, progress) => {
   const key = 'model:brief';
-  const reading = `${LOCAL_MODEL.name} is thinking through your day against your goals, on this phone`;
+  const think = config.thinking ?? true;
+  const reading = `${LOCAL_MODEL.name} is ${think ? 'thinking through your day' : 'weighing everything'} against your goals, on this phone`;
   progress?.({ key, text: reading, state: 'running' });
   let shownAt = 0;
   const onText = (so: string) => {
@@ -291,10 +294,10 @@ export const createComposer = (config: AiConfig): Composer => async (input, prog
     progress?.({ key, text: `${LOCAL_MODEL.name} is writing your brief`, state: 'running', preview });
   };
   try {
-    const prompt = chatPrompt(`${SHARED_RULES}\n\n${STRUCTURE[input.kind]}`, renderUserPrompt(input));
-    const thought = await config.model.complete({ prompt, maxTokens: THINK_TOKENS, stop: [THINK_STOP, CHAT_STOP], temperature: THINK_TEMPERATURE });
+    const prompt = chatPrompt(`${SHARED_RULES}\n\n${STRUCTURE[input.kind]}`, renderUserPrompt(input), think);
+    const thought = think ? await config.model.complete({ prompt, maxTokens: THINK_TOKENS, stop: [THINK_STOP, CHAT_STOP], temperature: THINK_TEMPERATURE }) : null;
     const { text, finish } = await config.model.complete({
-      prompt: prompt + endThinking(thought.text, thought.finish === 'length'),
+      prompt: thought ? prompt + endThinking(thought.text, thought.finish === 'length') : prompt,
       maxTokens: MAX_OUTPUT_TOKENS,
       stop: [CHAT_STOP],
       temperature: LOCAL_MODEL.sampling.temperature,

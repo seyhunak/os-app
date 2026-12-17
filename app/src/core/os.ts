@@ -98,9 +98,11 @@ export function createOs(deps: OsDeps) {
   const { store } = deps;
   const now = () => deps.now?.() ?? new Date();
   const composioKey = () => store.getSecret('composio');
+  /** On unless it was turned off. */
+  const thinking = () => store.getSetting('model_thinking') !== 'off';
   const aiConfig = (): AiConfig | null => {
     const model = deps.localModel?.() ?? null;
-    return model ? { model } : null;
+    return model ? { model, thinking: thinking() } : null;
   };
   // OpenRouter and the energy setting are gone: forget the key and what they left behind.
   if (store.getSecret('openrouter')) store.deleteSecret('openrouter');
@@ -247,6 +249,8 @@ export function createOs(deps: OsDeps) {
         composioHint: lastFour(composioKey()),
         /** The model on this phone, and whether it's downloaded. */
         model: { id: LOCAL_MODEL.id, name: LOCAL_MODEL.name, bytes: LOCAL_MODEL.bytes, installed: aiConfig() !== null },
+        /** Whether the model thinks before it writes a brief. */
+        thinking: thinking(),
         timezone: store.getSetting('timezone'),
         voice: voice(),
         selectedToolkits: selectedToolkits(store),
@@ -354,6 +358,12 @@ export function createOs(deps: OsDeps) {
         store.setSetting('phonon_voice', change.phononVoice);
       }
       return { voice: voice() };
+    },
+
+    /** Takes effect from the next brief. */
+    async setThinking(on: boolean) {
+      store.setSetting('model_thinking', on ? 'on' : 'off');
+      return { thinking: on };
     },
 
     async saveTimezone(timezone: string) {

@@ -228,7 +228,7 @@ Your briefs are written by a model that runs on your phone. Nothing you read or 
 
 **Memory and speed.** Qwen 3.5 keeps full attention on only one layer in four, so the long context is cheap and the model needs about 3 GB while it's loaded. The app asks iOS for the increased-memory-limit and extended-virtual-addressing entitlements, set in `app/app.json`, so it can hold that. The model is unloaded 3 minutes after its last use. Expect a brief to take a few minutes on a recent iPhone, since the model thinks before it writes.
 
-**Fitting the prompt.** The prompt uses Qwen's ChatML format, with OS's instructions as the system turn. The model thinks first, going through the items one by one for up to 1,200 tokens, then writes the brief from that. The thinking is never shown or saved. The brief can be up to 3,000 tokens. If your tool data is too long for the rest of the context, it's trimmed evenly across sources, oldest items first, so the prompt, the thinking and the brief always fit.
+**Fitting the prompt.** The prompt uses Qwen's ChatML format, with OS's instructions as the system turn. The model thinks first, going through the items one by one for up to 1,200 tokens, then writes the brief from that. The thinking is never shown or saved. You can turn it off in **Settings → Model**. The brief can be up to 3,000 tokens. If your tool data is too long for the rest of the context, it's trimmed evenly across sources, oldest items first, so the prompt, the thinking and the brief always fit.
 
 How a brief is written:
 
@@ -254,7 +254,7 @@ There's no dictation. Type your updates and goals, or use your keyboard's own di
 
 - **Tools:** collapses to how many tools you've selected, and starts open when none are. Tap it to expand. Inside, tools are grouped by category, with the categories and the tools in each listed A to Z. Each category shows how many of its tools you've selected, such as "code 2/5". **Apple** comes first, with Apple Calendar and Apple Reminders, the tools read on the iPhone itself: tick one and allow access when iOS asks. If you said no, its card offers **Open Settings**, since iOS only asks once. Tick any other tool to use it, and connect it through Composio if it isn't connected yet. The Apple group appears on iPhone only.
 - **Keys:** your Composio API key, kept in the phone's Keychain or Keystore. Once set, the section collapses to "Composio connected".
-- **Model:** downloads Qwen 3.5 4B, the model that writes your briefs, and shows its progress. You can remove it here too. Until it's on the phone the section starts open; then it collapses to "Qwen 3.5 4B · on this phone". See [The AI model](#the-ai-model).
+- **Model:** downloads Qwen 3.5 4B, the model that writes your briefs, and shows its progress. You can remove it here too. Until it's on the phone the section starts open; then it collapses to "Qwen 3.5 4B · thinking on". **Think before writing** is on to start with: briefs take longer, and the model is often better at telling signal from noise. Turn it off for faster briefs. It takes effect from the next one. See [The AI model](#the-ai-model).
 - **Voice:** downloads Phonon, the voice that reads briefs aloud, and picks one of its 13 voices. See [Voice](#voice). Collapses to the voice, such as "Phonon · Phonon".
 - **Background:** on an iPhone, lets OS read your tools while it's closed. Off by default. See [On your iPhone](#on-your-iphone).
 - **Your data:** what the app stores, and the button that erases it. See [Your data](#your-data).

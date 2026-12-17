@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Alert, Linking, Text, View } from 'react-native';
+import { Alert, Linking, Switch, Text, View } from 'react-native';
 import { composioState, modelState } from '../settingsSummary';
 import { COMPOSIO_URL, type Api, type Status } from '../api';
 import { ToolList } from '../ToolList';
-import { megabytes } from '../core/models';
+import { LOCAL_MODEL, megabytes } from '../core/models';
 import { Button, Card, Chip, ErrorNote, Field, message, Screen, Section, Title, useColors, F } from '../ui';
 import { DEFAULT_VOICE_SETTINGS, type VoiceSettings } from '../core/os';
 import { PHONON_MODEL, PHONON_VOICES, phononVoiceName } from '../core/voice';
@@ -101,9 +101,42 @@ function DataSection({ api, onErased }: { api: Api; onErased(): void }) {
   );
 }
 
-/** The model that writes briefs, on this phone. */
-function ModelSection({ onChanged }: { onChanged(): void }) {
-  return <ModelDownload onChanged={onChanged} />;
+/** Whether the model thinks before it writes, with what that costs and gives. Saved as soon as it's switched. */
+function ThinkingSwitch({ api, saved, onChanged }: { api: Api; saved: boolean; onChanged(): void }) {
+  const c = useColors();
+  const [on, setOn] = useState(saved);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => setOn(saved), [saved]);
+  const save = (next: boolean) => {
+    setOn(next);
+    setError(null);
+    api.setThinking(next).then(onChanged, (e) => { setOn(!next); setError(message(e)); });
+  };
+  const help = { color: c.muted, fontFamily: F.sans, fontSize: 13, lineHeight: 19 } as const;
+  return (
+    <Card>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+        <Text style={{ flex: 1, color: c.text, fontFamily: F.sansMedium, fontSize: 16, lineHeight: 22 }}>Think before writing</Text>
+        <Switch accessibilityLabel="Think before writing" value={on} onValueChange={save} trackColor={{ true: c.accent, false: c.line2 }} />
+      </View>
+      <Text style={{ color: c.ink2, fontFamily: F.text, fontSize: 15, lineHeight: 22 }}>
+        {on
+          ? `${LOCAL_MODEL.name} goes through your items one by one before it writes. Briefs take longer, and it's often better at telling signal from noise.`
+          : `${LOCAL_MODEL.name} writes the brief straight away. Briefs are ready sooner, and more noise can end up among your signals.`}
+      </Text>
+      <Text style={help}>Changes apply from your next brief. The thinking happens on this phone, has a limit, and is never shown or saved. There's nothing extra to download.</Text>
+      <ErrorNote message={error} />
+    </Card>
+  );
+}
+
+/** The model that writes briefs, on this phone, and how it works. */
+function ModelSection({ api, thinking, onChanged }: { api: Api; thinking: boolean; onChanged(): void }) {
+  return (
+    <ModelDownload onChanged={onChanged}>
+      <ThinkingSwitch api={api} saved={thinking} onChanged={onChanged} />
+    </ModelDownload>
+  );
 }
 
 /** Which Phonon voice reads briefs aloud, and Phonon's download. Saved as soon as it's picked. */
@@ -188,7 +221,7 @@ export function SettingsScreen({ api, status, onChanged }: { api: Api; status: S
         <KeyRow name="Composio" label="Composio API key" state={status.composio} hint={status.composioHint} getKeyUrl={COMPOSIO_URL} onSave={(k) => api.saveComposioKey(k).then(onChanged)} onRemove={() => api.removeCredential('composio').then(onChanged)} />
       </Section>
       <Section title="Model" collapsed={model.configured} summary={model.summary}>
-        <ModelSection onChanged={onChanged} />
+        <ModelSection api={api} thinking={status.thinking} onChanged={onChanged} />
       </Section>
       {backgroundSupported ? (
         <Section title="Background" collapsed summary={status.backgroundRefresh ? 'On' : 'Off'}>

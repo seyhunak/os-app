@@ -14,9 +14,9 @@ export function composioState(status: Pick<Status, 'composio'>): SectionState {
 }
 
 /** The model on this phone. Without it no brief can be written, so the section starts open. */
-export function modelState(status: Pick<Status, 'model'>): SectionState {
-  const { model } = status;
+export function modelState(status: Pick<Status, 'model' | 'thinking'>): SectionState {
+  const { model, thinking } = status;
   return model.installed
-    ? { configured: true, summary: `${model.name} · on this phone` }
+    ? { configured: true, summary: `${model.name} · thinking ${thinking ? 'on' : 'off'}` }
     : { configured: false, summary: `${model.name} to download · ${gigabytes(model.bytes)}` };
 }

@@ -173,6 +173,21 @@ describe('the model on this phone', () => {
     assert.match(asked[3]!.prompt, /I will write the brief now\.\n<\/think>\n\n$/);
   });
 
+  it('writes straight away once thinking is turned off, and thinks again when it is back on', async () => {
+    const { os } = setup();
+    const model = stubModel(`# Good morning\n${SOURCES_MARKER}`);
+    const own = createOs({ store: newStore(), createGateway: () => fakeGateway().gateway, now: () => NOW, localModel: () => model });
+    assert.equal((await os.status()).thinking, true);
+    await own.setThinking(false);
+    assert.equal((await own.status()).thinking, false);
+    await own.generateBrief('morning');
+    assert.equal(model.prompts.length, 1);
+    assert.ok(model.prompts[0]!.endsWith('assistant\n<think>\n\n</think>\n\n'));
+    await own.setThinking(true);
+    await own.generateBrief('evening');
+    assert.equal(model.prompts.length, 3);
+  });
+
   it('shows the brief as it is written, without the sources marker', async () => {
     const model: LocalModel = {
       complete: async ({ onText }) => {
