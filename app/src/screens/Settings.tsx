@@ -85,12 +85,12 @@ function DataSection({ api, onErased }: { api: Api; onErased(): void }) {
   return (
     <View style={{ gap: 10 }}>
       <Text style={{ color: c.text, fontFamily: F.sans, fontSize: 15, lineHeight: 22 }}>
-        OS runs on this phone. Your Composio key is in its Keychain, and your goals, updates and briefs are in its own storage. It sends requests only to Composio, to read your tools. What it reads from Apple Calendar and Reminders is never sent anywhere. If you keep goals in them, what OS adds goes where those apps keep their data, such as iCloud. Briefs are written and read aloud on this phone, by models downloaded once from Ollama and GitHub.
+        Your goals, updates and briefs are stored on this phone, and no AI service sees them. Tools are read through Composio. What OS adds to Apple's apps may sync to iCloud.
       </Text>
       <ErrorNote message={error} />
       {confirm ? (
         <>
-          <Text accessibilityLiveRegion="polite" style={{ color: c.text, fontFamily: F.sans, fontSize: 15, lineHeight: 21 }}>Erase your key, goals, updates, briefs, schedules and downloaded models from this phone, and what OS added to Apple Calendar and Reminders? This can't be undone. Your Composio connections stay in your Composio account.</Text>
+          <Text accessibilityLiveRegion="polite" style={{ color: c.text, fontFamily: F.sans, fontSize: 15, lineHeight: 21 }}>Erase everything OS keeps on this phone, including its models, and what it added to Apple's apps? This can't be undone. Your Composio account stays as it is.</Text>
           <View style={{ flexDirection: 'row', gap: 10 }}>
             <View style={{ flex: 1 }}><Button label="Erase" variant="danger" onPress={() => void erase()} /></View>
             <View style={{ flex: 1 }}><Button label="Cancel" variant="secondary" onPress={() => setConfirm(false)} /></View>
