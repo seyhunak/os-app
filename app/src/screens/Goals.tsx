@@ -2,12 +2,12 @@ import { useCallback, useContext, useEffect, useState } from 'react';
 import { AppState, Pressable, Text, View } from 'react-native';
 import type { Api } from '../api';
 import { promise, shortDay } from '../core/commit';
-import { MAX_OPEN, type Goal } from '../core/goals';
+import { MAX_OPEN, MAX_SAVED, TEXT_LIMIT, type Goal } from '../core/goals';
 import { AppleSyncCard, type AppleState } from '../goals/AppleSyncCard';
 import { GoalCard, TextButton } from '../goals/GoalCard';
 import { GoalForm } from '../goals/GoalForm';
 import { RefreshContext } from '../refresh';
-import { Button, Card, display, ErrorNote, F, Loading, message, Screen, useColors } from '../ui';
+import { Button, Card, display, ErrorNote, F, Field, Loading, message, Screen, useColors } from '../ui';
 
 type GoalsView = Awaited<ReturnType<Api['goals']>>;
 
@@ -48,12 +48,15 @@ export function GoalsScreen({ api }: { api: Api }) {
     return () => appState.remove();
   }, [reload, refreshKey]);
 
+  /** Whether the step worked; when it didn't, the error is shown. */
   const run = async (step: () => Promise<unknown>) => {
     try {
       await step();
       await reload();
+      return true;
     } catch (e) {
       setError(message(e));
+      return false;
     }
   };
 
@@ -92,17 +95,35 @@ export function GoalsScreen({ api }: { api: Api }) {
           {earlier.map((g) => <DoneRow key={g.id} goal={g} onReopen={canAdd ? () => void run(() => api.pickUpGoal(g.id)) : null} onDelete={() => void run(() => api.deleteGoal(g.id))} />)}
         </Folded>
       ) : null}
-      {saved.length ? (
-        <Folded title="saved goals" count={saved.length}>
-          {saved.map((w, i) => (
-            <View key={w} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, borderTopWidth: 1, borderColor: c.line }}>
-              <Text style={{ flex: 1, color: c.text, fontFamily: F.text, fontSize: 16, lineHeight: 22, paddingVertical: 8 }}>{w}</Text>
-              <TextButton label="remove" accessibilityLabel={`Remove saved goal: ${w}`} onPress={() => void run(() => api.removeSavedGoal(i))} />
-            </View>
-          ))}
-        </Folded>
-      ) : null}
+      <Folded title="saved goals" count={saved.length}>
+        {saved.map((w, i) => (
+          <View key={w} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, borderTopWidth: 1, borderColor: c.line }}>
+            <Text style={{ flex: 1, color: c.text, fontFamily: F.text, fontSize: 16, lineHeight: 22, paddingVertical: 8 }}>{w}</Text>
+            <TextButton label="remove" accessibilityLabel={`Remove saved goal: ${w}`} onPress={() => void run(() => api.removeSavedGoal(i))} />
+          </View>
+        ))}
+        {saved.length < MAX_SAVED ? <SaveForLater onSave={(text) => run(() => api.addSavedGoal(text))} /> : (
+          <Text style={{ color: c.muted, fontFamily: F.sans, fontSize: 14, lineHeight: 20 }}>{`${MAX_SAVED} saved goals is the most. Remove one to save another.`}</Text>
+        )}
+      </Folded>
     </Screen>
+  );
+}
+
+/** A goal kept for later: not open, so it asks for no one and no day yet, and is one tap away in a new goal. */
+function SaveForLater({ onSave }: { onSave(text: string): Promise<boolean> }) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    if (await onSave(text)) setText('');
+    setBusy(false);
+  };
+  return (
+    <View style={{ gap: 8, borderTopWidth: 1, borderColor: useColors().line, paddingTop: 10 }}>
+      <Field label="save a goal for later" value={text} onChangeText={setText} maxLength={TEXT_LIMIT} placeholder="Learn German and pass telc B1" autoCapitalize="sentences" returnKeyType="done" onSubmitEditing={() => text.trim() && void save()} />
+      <Button label="save for later" variant="secondary" busy={busy} disabled={!text.trim()} onPress={() => void save()} />
+    </View>
   );
 }
 

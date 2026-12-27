@@ -345,6 +345,17 @@ export function createOs(deps: OsDeps) {
     async savedGoals() {
       return { saved: savedGoals() };
     },
+    /** Keeps a goal for later, as a one-tap pick, without opening it. */
+    async addSavedGoal(text: string) {
+      const value = tidy(text);
+      if (!value) throw new OsError('Write the goal first');
+      if (value.length > TEXT_LIMIT) throw new OsError(`Keep it under ${TEXT_LIMIT} characters`);
+      const list = savedGoals();
+      if (list.some((w) => w.toLowerCase() === value.toLowerCase())) return { saved: list };
+      if (list.length >= MAX_SAVED) throw new OsError(`Keep it to ${MAX_SAVED} saved goals. Remove one first.`);
+      store.setSetting('saved_goals', JSON.stringify([...list, value]));
+      return { saved: savedGoals() };
+    },
     async removeSavedGoal(index: number) {
       const list = savedGoals();
       if (list[index] === undefined) throw new OsError('Saved goal not found');
