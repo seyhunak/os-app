@@ -45,6 +45,21 @@ describe('goals from before the Goals tab', () => {
     assert.deepEqual((await os.removeSavedGoal(0)).saved, ['B']);
     await assert.rejects(os.removeSavedGoal(5), /not found/);
   });
+
+  it('can be saved for later, tidied and once each', async () => {
+    const { os } = osWith({ goals: 'Run a 10k' });
+    assert.deepEqual((await os.addSavedGoal('  Learn German and   pass telc B1 ')).saved, ['Run a 10k', 'Learn German and pass telc B1']);
+    assert.deepEqual((await os.addSavedGoal('run a 10K')).saved, ['Run a 10k', 'Learn German and pass telc B1']);
+    await assert.rejects(os.addSavedGoal('   '), /Write/);
+    await assert.rejects(os.addSavedGoal('x'.repeat(121)), /under 120/);
+  });
+
+  it('keep at most 10 saved for later', async () => {
+    const { os } = osWith({});
+    for (let i = 1; i <= 10; i++) await os.addSavedGoal(`Goal ${i}`);
+    assert.equal((await os.savedGoals()).saved.length, 10);
+    await assert.rejects(os.addSavedGoal('Goal 11'), /10 saved goals/);
+  });
 });
 
 describe('brief progress', () => {
